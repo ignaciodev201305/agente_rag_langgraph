@@ -1,0 +1,244 @@
+"""Tests de los documentos por conversación y los DOCX, con la app real y sin red."""
+
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from langchain_core.embeddings import DeterministicFakeEmbedding
+
+from app.api.main import Resources, create_app
+from app.docx_export import export_docx
+from app.rag.store import DocumentStore
+from app.schemas import DocumentModel
+from app.settings import Settings
+from tests.test_api_chat import HEADERS, _FakeTavily
+from tests.test_rag import make_docx, make_pdf
+
+THREAD = str(uuid.uuid4())
+DOCS = f"/api/threads/{THREAD}/documents"
+
+
+@contextmanager
+def make_client(tmp_path: Path, **settings_kw):
+    """App real con un store en `tmp_path`; el grafo no se usa."""
+    settings = Settings(
+        docx_dir=tmp_path / "docx",
+        chroma_dir=tmp_path / "chroma",
+        data_dir=tmp_path,
+        checkpoint_path=tmp_path / "checkpoints.sqlite",
+        **settings_kw,
+    )
+    embeddings = DeterministicFakeEmbedding(size=16)
+    resources = Resources(
+        embeddings=embeddings,
+        store=DocumentStore(embeddings, str(tmp_path / "chroma")),
+        tavily=_FakeTavily(),
+        whitelist={},
+        graph=object(),
+    )
+    with TestClient(create_app(settings, resources)) as client:
+        yield client
+
+
+def _pdf(tmp_path: Path, name: str = "a.pdf", text: str = "El cielo es azul") -> bytes:
+    return make_pdf(tmp_path / f"src_{name}", [text]).read_bytes()
+
+
+def _docx(tmp_path: Path, name: str = "b.docx") -> bytes:
+    return make_docx(tmp_path / f"src_{name}", "Texto del documento").read_bytes()
+
+
+def _upload(client, files: list[tuple[str, bytes]]):
+    return client.post(
+        DOCS, files=[("files", (name, data)) for name, data in files], headers=HEADERS
+    )
+
+
+def test_requires_api_key(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get(DOCS).status_code == 401
+        assert client.post(DOCS, files=[("files", ("a.pdf", b"%PDF-"))]).status_code == 401
+
+
+def test_upload_two_valid_files_returns_both(tmp_path):
+    with make_client(tmp_path) as client:
+        resp = _upload(client, [("a.pdf", _pdf(tmp_path)), ("b.docx", _docx(tmp_path))])
+        assert resp.status_code == 200
+        body = resp.json()
+        assert [f["name"] for f in body["files"]] == ["a.pdf", "b.docx"]
+        assert all(f["chunks"] >= 1 for f in body["files"])
+        assert body["rejected"] == []
+        listed = client.get(DOCS, headers=HEADERS).json()
+        assert listed == {"sources": ["a.pdf", "b.docx"]}
+
+
+def test_rejects_bad_extension_and_fake_signature(tmp_path):
+    with make_client(tmp_path) as client:
+        body = _upload(
+            client,
+            [
+                ("notas.txt", b"hola"),
+                ("falso.pdf", b"no soy un pdf"),
+                ("falso.docx", b"%PDF-1.4 soy un pdf con extension docx"),
+                ("ok.pdf", _pdf(tmp_path)),
+            ],
+        ).json()
+    assert [f["name"] for f in body["files"]] == ["ok.pdf"]
+    assert {r["name"] for r in body["rejected"]} == {"notas.txt", "falso.pdf", "falso.docx"}
+    assert all(r["reason"] for r in body["rejected"])
+
+
+def test_rejects_file_over_limit_without_indexing(tmp_path):
+    with make_client(tmp_path, max_upload_mb=1) as client:
+        big = b"%PDF-" + b"0" * (1024 * 1024 + 1)
+        body = _upload(client, [("grande.pdf", big), ("ok.pdf", _pdf(tmp_path))]).json()
+        assert [f["name"] for f in body["files"]] == ["ok.pdf"]
+        assert body["rejected"][0]["name"] == "grande.pdf"
+        assert "1 MB" in body["rejected"][0]["reason"]
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["ok.pdf"]}
+
+
+def test_path_traversal_name_is_sanitized(tmp_path):
+    with make_client(tmp_path) as client:
+        body = _upload(client, [("../../etc/evil.pdf", _pdf(tmp_path))]).json()
+        assert body["files"][0]["name"] == "evil.pdf"
+        body = _upload(client, [(r"..\..\otro.pdf", _pdf(tmp_path))]).json()
+        assert body["files"][0]["name"] == "otro.pdf"
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == [
+            "evil.pdf",
+            "otro.pdf",
+        ]
+
+
+def test_empty_file_and_invalid_pdf_content_are_rejected(tmp_path):
+    with make_client(tmp_path) as client:
+        body = _upload(
+            client, [("vacio.pdf", b""), ("roto.pdf", b"%PDF-1.4 basura sin estructura")]
+        ).json()
+    assert body["files"] == []
+    assert {r["name"] for r in body["rejected"]} == {"vacio.pdf", "roto.pdf"}
+
+
+def test_too_many_files_is_400(tmp_path):
+    with make_client(tmp_path) as client:
+        resp = _upload(client, [(f"f{i}.pdf", b"%PDF-") for i in range(11)])
+    assert resp.status_code == 400
+
+
+def test_temp_files_are_removed(tmp_path, monkeypatch):
+    created: list[str] = []
+    import tempfile
+
+    real = tempfile.mkstemp
+
+    def spy(*args, **kwargs):
+        fd, name = real(*args, **kwargs)
+        created.append(name)
+        return fd, name
+
+    monkeypatch.setattr("app.api.routes_documents.tempfile.mkstemp", spy)
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path)), ("x.pdf", b"mal"), ("b.docx", _docx(tmp_path))])
+    assert len(created) == 3  # uno por archivo, incluido el rechazado por firma
+    assert not any(Path(name).exists() for name in created)
+
+
+def test_delete_and_404(tmp_path):
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path))])
+        resp = client.delete(f"{DOCS}/a.pdf", headers=HEADERS)
+        assert resp.status_code == 200 and resp.json()["chunks_deleted"] >= 1
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
+        assert client.delete(f"{DOCS}/a.pdf", headers=HEADERS).status_code == 404
+        # ".." lo normaliza el cliente HTTP: nunca llega a borrar nada.
+        assert client.delete(f"{DOCS}/..", headers=HEADERS).status_code in (400, 404, 405)
+
+
+def test_download_generated_docx(tmp_path):
+    import asyncio
+
+    doc = DocumentModel(
+        title="Informe de prueba",
+        objective="Probar.",
+        sections=[{"title": "S", "paragraphs": [{"text": "p"}]}],
+    )
+    with make_client(tmp_path) as client:
+        document_id = asyncio.run(export_docx(doc, tmp_path / "docx"))
+        resp = client.get(f"/api/documents/generated/{document_id}", headers=HEADERS)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert "Informe_de_prueba.docx" in resp.headers["content-disposition"]
+        assert resp.content.startswith(b"PK")
+
+
+def test_download_invalid_and_missing_ids(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/documents/generated/no-uuid", headers=HEADERS).status_code == 400
+        missing = client.get(f"/api/documents/generated/{uuid.uuid4()}", headers=HEADERS)
+        assert missing.status_code == 404
+
+
+def test_documents_are_scoped_to_their_thread(tmp_path):
+    other = f"/api/threads/{uuid.uuid4()}/documents"
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path))])
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+        assert client.get(other, headers=HEADERS).json() == {"sources": []}
+        # Borrar desde otra conversación no toca el archivo de esta.
+        assert client.delete(f"{other}/a.pdf", headers=HEADERS).status_code == 404
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+
+
+def test_invalid_thread_id_is_422(tmp_path):
+    with make_client(tmp_path) as client:
+        assert client.get("/api/threads/no-uuid/documents", headers=HEADERS).status_code == 422
+
+
+def test_embeddings_rate_limit_has_its_own_reason(tmp_path):
+    import httpx
+    import openai
+
+    from app.api.routes_documents import RATE_LIMIT_ERROR
+
+    async def rate_limited(*args, **kwargs):
+        request = httpx.Request("POST", "https://openrouter.ai/api/v1/embeddings")
+        raise openai.RateLimitError(
+            "rate limit", response=httpx.Response(429, request=request), body=None
+        )
+
+    with make_client(tmp_path) as client:
+        client.app.state.store.add_file = rate_limited
+        body = _upload(client, [("a.pdf", _pdf(tmp_path))]).json()
+    assert body["files"] == []
+    assert body["rejected"] == [{"name": "a.pdf", "reason": RATE_LIMIT_ERROR}]
+
+
+def test_cross_site_post_is_rejected_before_indexing(tmp_path):
+    # Simula una página ajena que manda un POST simple al proxy de Vite (que agrega la key).
+    cross_site = {**HEADERS, "Origin": "https://malicioso.example", "Sec-Fetch-Site": "cross-site"}
+    with make_client(tmp_path) as client:
+        resp = client.post(DOCS, files=[("files", ("a.pdf", _pdf(tmp_path)))], headers=cross_site)
+        assert resp.status_code == 403
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
+        # Lo mismo sin Sec-Fetch-Site (navegadores viejos): manda el Origin.
+        no_site = {**HEADERS, "Origin": "https://malicioso.example"}
+        assert client.delete(f"{DOCS}/a.pdf", headers=no_site).status_code == 403
+
+
+def test_same_origin_and_allowed_origins_pass(tmp_path):
+    with make_client(tmp_path) as client:
+        # El cliente propio abierto en 127.0.0.1 (no listado en ALLOWED_ORIGINS) es same-origin.
+        same = {**HEADERS, "Origin": "http://127.0.0.1:5173", "Sec-Fetch-Site": "same-origin"}
+        assert _upload_with(client, same).status_code == 200
+        allowed = {**HEADERS, "Origin": "http://localhost:5173"}
+        assert _upload_with(client, allowed).status_code == 200
+        # Las lecturas no se bloquean: las frena CORS al no exponer la respuesta.
+        reads = {**HEADERS, "Origin": "https://malicioso.example", "Sec-Fetch-Site": "cross-site"}
+        assert client.get(DOCS, headers=reads).status_code == 200
+
+
+def _upload_with(client, headers):
+    return client.post(DOCS, files=[("files", ("a.pdf", b"%PDF-"))], headers=headers)
