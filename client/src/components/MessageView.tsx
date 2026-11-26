@@ -1,0 +1,102 @@
+// Un mensaje del chat: burbuja con texto plano del usuario o markdown saneado del modelo.
+import { useEffect, useState } from 'react'
+import { generatedDocumentUrl } from '@/api/client'
+import { CheckIcon, CopyIcon, DownloadIcon, FileIcon, SparkleIcon } from '@/components/icons'
+import { Markdown } from '@/components/Markdown'
+import { Button } from '@/components/ui/button'
+import type { ChatMessage } from '@/hooks/chatReducer'
+
+const costFormat = new Intl.NumberFormat('es-AR', {
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 6,
+})
+
+/** Avatar del agente, compartido con la respuesta en curso y el progreso. */
+export function AgentAvatar() {
+  return (
+    <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full border border-border bg-surface">
+      <SparkleIcon className="size-4 text-accent" />
+    </span>
+  )
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = setTimeout(() => setCopied(false), 1800)
+    return () => clearTimeout(id)
+  }, [copied])
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={copied ? 'Respuesta copiada' : 'Copiar respuesta'}
+      title={copied ? 'Copiado' : 'Copiar'}
+      onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
+      className="text-muted-foreground hover:text-foreground"
+    >
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </Button>
+  )
+}
+
+export function MessageView({ message }: { message: ChatMessage }) {
+  if (message.role === 'human') {
+    return (
+      <li className="flex justify-end">
+        <p className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className="sr-only">Vos: </span>
+          {message.content}
+        </p>
+      </li>
+    )
+  }
+  const { usage } = message
+  return (
+    <li className="flex gap-3">
+      <AgentAvatar />
+      <div className="min-w-0 flex-1 pt-1">
+        <span className="sr-only">Agente: </span>
+        <Markdown text={message.content} />
+        {message.incomplete && (
+          <p className="mt-3 text-sm text-muted-foreground">La respuesta quedó incompleta.</p>
+        )}
+        {message.truncated && (
+          <p className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            Respuesta truncada: se alcanzó el tope de consumo y puede estar incompleta.
+          </p>
+        )}
+        {message.unsourced && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            Esta respuesta no cita tus documentos ni fuentes web: verificala antes de usarla.
+          </p>
+        )}
+        {message.documentId && (
+          <a
+            href={generatedDocumentUrl(message.documentId)}
+            className="mt-4 flex max-w-sm items-center gap-3 rounded-2xl border border-border bg-surface p-3 transition-colors hover:bg-muted"
+          >
+            <span className="grid size-10 place-items-center rounded-xl bg-accent/15 text-accent">
+              <FileIcon className="size-5" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-sm font-medium">Descargar informe (DOCX)</span>
+              <span className="text-xs text-muted-foreground">Documento de Word</span>
+            </span>
+            <DownloadIcon className="size-5 text-muted-foreground" />
+          </a>
+        )}
+        <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <CopyButton text={message.content} />
+          {usage && (
+            <span>
+              Costo: US$ {costFormat.format(usage.cost_usd)} · {usage.tokens} tokens ·{' '}
+              {usage.searches} búsquedas
+            </span>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
