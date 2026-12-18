@@ -14,6 +14,7 @@ from persistence.rag.loader import load_file
 DEFAULT_COLLECTION = "documentos"
 FETCH_K = 20
 LAMBDA_MULT = 0.7
+MAX_CHUNKS = 2_000
 
 
 def _clean_source(source: str) -> str:
@@ -77,6 +78,8 @@ class DocumentStore:
         chunks = split_documents(load_file(path, source), source)
         if not chunks:
             raise ValueError(f"No se pudo extraer texto de '{source}'.")
+        if len(chunks) > MAX_CHUNKS:
+            raise ValueError(f"El documento supera el máximo de {MAX_CHUNKS} fragmentos.")
         if thread_id is not None:
             for chunk in chunks:
                 chunk.metadata["thread_id"] = thread_id

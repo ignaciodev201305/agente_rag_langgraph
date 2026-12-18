@@ -9,13 +9,35 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '../', '')
   const target = process.env.API_TARGET ?? env.API_TARGET ?? 'http://127.0.0.1:8000'
+  const port = Number(process.env.WEB_PORT ?? env.WEB_PORT ?? 5173)
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      {
+        name: 'protect-api-proxy',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const origin = req.headers.origin
+            const host = req.headers.host
+            const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`]
+            if (req.url?.startsWith('/api') && origin !== undefined &&
+                (!host || !allowedHosts.includes(host) || origin !== `http://${host}`)) {
+              res.statusCode = 403
+              res.end('Forbidden')
+              return
+            }
+            next()
+          })
+        },
+      },
+      react(),
+      tailwindcss(),
+    ],
     resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
     server: {
       host: '127.0.0.1',
-      port: Number(process.env.WEB_PORT ?? env.WEB_PORT ?? 5173),
+      port,
       strictPort: true,
+      cors: false,
       proxy: {
         '/api': {
           target,

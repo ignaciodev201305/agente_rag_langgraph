@@ -1,6 +1,7 @@
 """Tests del pipeline RAG con embeddings falsos y Chroma temporal (sin red)."""
 
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from docx import Document as DocxDocument
@@ -107,6 +108,58 @@ async def test_add_file_invalid_extension(store: DocumentStore, tmp_path: Path):
     txt.write_text("hola")
     with pytest.raises(ValueError):
         await store.add_file(str(txt), "a.txt")
+
+
+def test_docx_rejects_zip_expansion_and_entry_count(tmp_path, monkeypatch):
+    import persistence.rag.loader as loader
+
+    path = tmp_path / "bomb.docx"
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", "a" * 10_000)
+        archive.writestr("other", "b")
+    monkeypatch.setattr(loader, "MAX_DOCX_UNCOMPRESSED_BYTES", 9_999)
+    with pytest.raises(ValueError, match="descomprimido"):
+        load_file(str(path), path.name)
+    monkeypatch.setattr(loader, "MAX_DOCX_UNCOMPRESSED_BYTES", 20_000)
+    monkeypatch.setattr(loader, "MAX_DOCX_ENTRIES", 1)
+    with pytest.raises(ValueError, match="entradas"):
+        load_file(str(path), path.name)
+
+
+@pytest.mark.parametrize("extension", ["pdf", "docx"])
+def test_rejects_excessive_extracted_text(tmp_path, monkeypatch, extension):
+    import persistence.rag.loader as loader
+
+    path = tmp_path / f"large.{extension}"
+    if extension == "pdf":
+        make_pdf(path, ["123456", "789012"])
+    else:
+        make_docx(path, "123456789012")
+    monkeypatch.setattr(loader, "MAX_EXTRACTED_CHARS", 10)
+    with pytest.raises(ValueError, match="texto extraído"):
+        load_file(str(path), path.name)
+
+
+def test_rejects_pdf_with_too_many_pages(tmp_path, monkeypatch):
+    import persistence.rag.loader as loader
+
+    path = make_pdf(tmp_path / "pages.pdf", ["uno", "dos"])
+    monkeypatch.setattr(loader, "MAX_PDF_PAGES", 1)
+    with pytest.raises(ValueError, match="páginas"):
+        load_file(str(path), path.name)
+
+
+async def test_rejects_excess_chunks_without_replacing_existing(store, tmp_path, monkeypatch):
+    import persistence.rag.store as store_module
+
+    path = make_pdf(tmp_path / "a.pdf", ["contenido original"])
+    await store.add_file(str(path), "a.pdf")
+    make_pdf(path, ["una página", "otra página"])
+    monkeypatch.setattr(store_module, "MAX_CHUNKS", 1)
+    with pytest.raises(ValueError, match="fragmentos"):
+        await store.add_file(str(path), "a.pdf")
+    results = await store.search("original")
+    assert len(results) == 1 and "original" in results[0].page_content
 
 
 async def test_documents_are_scoped_by_thread(store: DocumentStore, tmp_path: Path):

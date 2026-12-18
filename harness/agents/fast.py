@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from html import escape
 
 import httpx
 import openai
@@ -32,6 +33,7 @@ SUMMARY_TRIGGER_FRACTION = 0.85
 SUMMARY_KEEP_MESSAGES = 20
 DEFAULT_CONTEXT_WINDOW = 200_000
 DEFAULT_MAX_TOOL_CALLS = 6
+MAX_SOURCE_NAME_LENGTH = 255
 
 # Solo errores transitorios del proveedor o de red disparan el fallback: conexión y timeout,
 # 429 y 5xx. Los permanentes (401, 403, 404, 400) fallarían igual con el otro modelo y solo
@@ -118,8 +120,8 @@ def summary_trigger_tokens(context_window: int) -> int:
 
 
 def _clean_name(name: str) -> str:
-    """Neutraliza saltos de línea y comillas de un nombre de archivo."""
-    return " ".join(name.split()).replace('"', "'")
+    """Acota y escapa un nombre para usarlo como atributo XML en el prompt."""
+    return escape(" ".join(name.split())[:MAX_SOURCE_NAME_LENGTH], quote=True)
 
 
 @dynamic_prompt

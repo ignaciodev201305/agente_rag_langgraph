@@ -2,7 +2,9 @@
 
 import uuid
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import DeterministicFakeEmbedding
@@ -98,6 +100,20 @@ def test_rejects_file_over_limit_without_indexing(tmp_path):
         assert body["rejected"][0]["name"] == "grande.pdf"
         assert "1 MB" in body["rejected"][0]["reason"]
         assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["ok.pdf"]}
+
+
+def test_rejects_docx_with_excessive_expansion(tmp_path, monkeypatch):
+    import persistence.rag.loader as loader
+
+    monkeypatch.setattr(loader, "MAX_DOCX_UNCOMPRESSED_BYTES", 100)
+    data = BytesIO()
+    with ZipFile(data, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", "a" * 1_000)
+    with make_client(tmp_path) as client:
+        body = _upload(client, [("grande.docx", data.getvalue())]).json()
+        assert body["files"] == []
+        assert body["rejected"][0]["name"] == "grande.docx"
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
 
 
 def test_path_traversal_name_is_sanitized(tmp_path):
