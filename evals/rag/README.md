@@ -1,109 +1,88 @@
-# Banco de preguntas para medir el retrieval
+# Retrieval Evaluation Benchmark
 
-Piloto de calidad de la búsqueda documental. Mide **qué evidencia llega** al agente antes de
-decidir si conviene invertir en búsqueda híbrida, reranking o window retrieval. No evalúa la
-redacción de la respuesta ni la precisión del modelo de chat.
+Quality pilot for document retrieval. Measures **what evidence reaches** the agent before deciding whether to invest in hybrid search, reranking, or window retrieval. It does not evaluate answer writing or chat model accuracy.
 
-## Comando
+## Usage
 
-Desde la raíz del repo:
+From the repository root:
 
 ```bash
-# Validación del arnés: embeddings deterministas, sin red ni costo (lo que corre en CI)
+# Harness validation: deterministic embeddings, no network or cost (runs in CI)
 python -m evals.rag.run_eval --mode offline
 
-# Línea base real con el modelo de embeddings configurado en OpenRouter
+# Real baseline using the configured OpenRouter embedding model
 python -m evals.rag.run_eval --mode real --report evals/rag/reports/real.json
 ```
 
-El runner imprime la tabla por categoría y guarda el reporte JSON (por defecto
-`evals/rag/reports/<modo>.json`). Opciones: `--limit N` para una corrida de humo,
-`--embedding-usd-per-m` para estimar el costo de embeddings de la corrida.
+The runner prints the per-category table and writes the JSON report (default `evals/rag/reports/<mode>.json`). Options: `--limit N` for a smoke run, `--embedding-usd-per-m` to estimate embedding cost.
 
-El modo offline es determinista: repetir el comando da exactamente los mismos recalls (solo
-cambian latencias y `generated_at`). Es el modo que usa `tests/test_evals_rag.py`.
+Offline mode is deterministic: re-running yields identical recalls (only latency and `generated_at` change). This is the mode used by `tests/test_evals_rag.py`.
 
-## Qué hay acá
+## Layout
 
-| Archivo | Rol |
+| File | Role |
 |---|---|
-| `corpus.py` | Genera el corpus sintético en el momento (PDF y DOCX), determinista byte a byte. |
-| `dataset.json` | 30 preguntas con su evidencia esperada, 6 por categoría. |
-| `run_eval.py` | Runner CLI: indexa el corpus, mide y escribe el reporte. |
-| `reports/` | Reportes JSON para comparar variantes del algoritmo. |
+| `corpus.py` | Generates the synthetic corpus on the fly (PDF and DOCX), byte-for-byte deterministic. |
+| `dataset.json` | 30 questions with expected evidence, 6 per category. |
+| `run_eval.py` | CLI runner: indexes the corpus, measures metrics, and writes the report. |
+| `reports/` | JSON reports for comparing retrieval variants. |
 
-El corpus son 6 archivos y **29 pasajes** (chunks con el chunker actual):
+The corpus consists of 6 files and **29 passages** (chunks with the current chunker):
 
-| Archivo | Versión | Pasajes | Rol en el piloto |
+| File | Version | Passages | Role in pilot |
 |---|---|---|---|
-| `contrato_servicio.pdf` | `vigente_2026` | 9 | Reglas, plazos y excepciones repartidas por página. |
-| `anexo_precios.docx` | `vigente_2026` | 1 | SKUs, montos y plazos de entrega. |
-| `propuesta_alternativa.pdf` | `propuesta_delta_2026` | 6 | Versión parecida con cifras distintas (distractor cercano). |
-| `politica_garantia.docx` | `vigente_2026` | 2 | Regla en el primer chunk y exclusiones en el segundo. |
-| `ficha_tecnica.pdf` | `ficha_rev3` | 6 | Especificaciones y excepción de calibración en otra página. |
-| `acta_reunion.pdf` | `acta_2026_03` | 5 | Acuerdos que solo se entienden cruzando con otra fuente. |
+| `contrato_servicio.pdf` | `vigente_2026` | 9 | Rules, deadlines, and exceptions spread across pages. |
+| `anexo_precios.docx` | `vigente_2026` | 1 | SKUs, amounts, and delivery lead times. |
+| `propuesta_alternativa.pdf` | `propuesta_delta_2026` | 6 | Similar version with different figures (near distractor). |
+| `politica_garantia.docx` | `vigente_2026` | 2 | Rule in the first chunk and exclusions in the second. |
+| `ficha_tecnica.pdf` | `ficha_rev3` | 6 | Specifications and calibration exception on another page. |
+| `acta_reunion.pdf` | `acta_2026_03` | 5 | Agreements only understood by cross-referencing another source. |
 
-Las etiquetas del dataset no usan índices de chunk: cada evidencia esperada es
-`(source, version, contains)`. Así sobreviven a cambios en `chunker.py`; si el texto ya no
-está en la fuente o la versión no coincide con el manifiesto del corpus, `validate_dataset`
-falla antes de indexar.
+Dataset labels do not rely on chunk indices: each expected piece of evidence is `(source, version, contains)`. Labels survive changes to `chunker.py`; if the text is missing from the source or the version does not match the corpus manifest, `validate_dataset` fails before indexing.
 
-Todo el texto del corpus es ASCII a propósito: el generador de PDF escribe una línea por
-página con Helvetica, y así el texto extraído coincide exactamente con la etiqueta.
+All corpus text is intentionally ASCII: the PDF generator writes one line per page in Helvetica so extracted text matches labels verbatim.
 
-## Métricas
+## Metrics
 
-| Métrica | Definición |
+| Metric | Definition |
 |---|---|
-| **Recall@6 estricto** | Pregunta respondible donde **todos** los pasajes esperados aparecen en el top 6 de `DocumentStore.search` (lo mismo que recibe `buscar_documentos`). |
-| **Recall@20** | Lo mismo sobre los 20 candidatos previos a MMR (`DocumentStore.candidates`). Distingue fallo de recuperación de fallo de selección. |
-| Latencia | Media por pregunta de la búsqueda top 6 más la de candidatos, en ms. |
-| Costo | Llamadas y caracteres enviados a embeddings, con costo estimado si se pasa el precio. |
-| Sin respuesta | Preguntas fuera del corpus: se compara su distancia mínima contra la mediana de las respondibles (proxy hasta poder correr un agente). |
+| **Strict Recall@6** | Answerable question where **all** expected passages appear in `DocumentStore.search` top 6 (same as `buscar_documentos`). |
+| **Recall@20** | Same over the 20 pre-MMR candidates (`DocumentStore.candidates`). Separates retrieval failures from selection failures. |
+| Latency | Mean per-question latency of top-6 plus candidate search, in ms. |
+| Cost | Embedding calls and characters sent, with estimated cost when price is provided. |
+| Unanswerable | Out-of-corpus questions: compares minimum distance against the median of answerable questions (proxy until an agent is evaluated). |
 
-## Línea base medida (modo offline)
+## Measured Baseline (Offline Mode)
 
-Sin credenciales de OpenRouter en el entorno, la línea base disponible es la del modo
-offline. Reporte: `reports/baseline_offline.json`, 30 preguntas sobre 29 pasajes:
+Without OpenRouter credentials in the environment, the available baseline is offline mode (`reports/baseline_offline.json`, 30 questions over 29 passages):
 
-| Categoría | Preguntas | Recall@6 | Recall@20 | Latencia media |
+| Category | Questions | Recall@6 | Recall@20 | Mean Latency |
 |---|---|---|---|---|
-| `codigos` | 6 | 17 % | 50 % | 3,3 ms |
-| `parafrasis` | 6 | 17 % | 83 % | 3,2 ms |
-| `excepciones` | 6 | 0 % | 17 % | 3,3 ms |
-| `comparaciones` | 6 | 0 % | 67 % | 3,4 ms |
-| Todas las respondibles | 24 | 8 % | 54 % | 3,3 ms |
-| Sin respuesta | 6 | — | — | 3 de 6 sobre el umbral (proxy) |
+| `codigos` | 6 | 17% | 50% | 3.3 ms |
+| `parafrasis` | 6 | 17% | 83% | 3.2 ms |
+| `excepciones` | 6 | 0% | 17% | 3.3 ms |
+| `comparaciones` | 6 | 0% | 67% | 3.4 ms |
+| All answerable | 24 | 8% | 54% | 3.3 ms |
+| Unanswerable | 6 | — | — | 3 of 6 above threshold (proxy) |
 
-La latencia es local (dos búsquedas por pregunta, top 6 y candidatos) y se recalcula en cada
-corrida; los recalls no cambian entre corridas offline.
+**How to read this baseline.** Offline embeddings are deterministic and non-semantic, so ranking is essentially random. The measured values match expected random chance for 29 passages and 24 answerable questions (~12% Recall@6 and ~57% Recall@20). This confirms the harness works as intended, but **cannot be used to decide** between hybrid search, reranking, or window retrieval.
 
-**Cómo leer esta línea base.** Los embeddings offline son deterministas y no tienen semántica:
-el orden de resultados es esencialmente azaroso. Los valores medidos coinciden con el nivel de
-azar esperable para 29 pasajes y 24 preguntas respondibles (11 con una evidencia y 13 con dos):
-~12 % de Recall@6 y ~57 % de Recall@20. Eso confirma que el arnés mide lo que dice medir, pero
-**no sirve para decidir** entre búsqueda híbrida, reranking o window retrieval.
+The actionable baseline is real mode, which requires `OPENROUTER_API_KEY` (plus `TAVILY_API_KEY` and `API_KEY` required by `Settings`).
 
-La línea base que decide es la del modo real; para obtenerla hace falta `OPENROUTER_API_KEY`
-(y `TAVILY_API_KEY`, `API_KEY`, que `Settings` exige al construirse). Mientras no exista, el
-reporte marca la decisión como no aplicable en lugar de recomendar un cambio sin evidencia.
+## Decision Rule
 
-## Regla de decisión
+Applied to the real-mode report with `PASS_THRESHOLD = 0.9` per category:
 
-Se aplica sobre el reporte del modo real, con `PASS_THRESHOLD = 0.9` por categoría:
-
-| Señal medida | Experimento a probar |
+| Measured Signal | Experiment to Try |
 |---|---|
-| `codigos` falla **Recall@20** | Búsqueda híbrida: índice léxico (FTS5/BM25) en paralelo y fusión por RRF. |
-| `codigos` pasa Recall@20 y falla **Recall@6** | Reranking sobre los mismos 20 candidatos. |
-| `excepciones` falla Recall@6 | Window retrieval: ampliar los pasajes elegidos con texto contiguo de la misma versión. |
-| `comparaciones` falla Recall@6 | Recuperación balanceada por archivo, reservando lugares por fuente. |
-| Nada falla sobre el umbral | No hay evidencia para cambiar el algoritmo: revisar redacción y citas. |
+| `codigos` fails **Recall@20** | Hybrid search: parallel lexical index (FTS5/BM25) + RRF fusion. |
+| `codigos` passes Recall@20 and fails **Recall@6** | Reranking over the same 20 candidates. |
+| `excepciones` fails Recall@6 | Window retrieval: expand selected passages with neighboring text from the same version. |
+| `comparaciones` fails Recall@6 | Source-balanced retrieval, reserving slots per file. |
+| Nothing fails threshold | No evidence to change retrieval: review prompting and citations instead. |
 
-## Al comparar variantes
+## Comparing Variants
 
-1. Indexar el mismo corpus con el mismo modelo de embeddings.
-2. Guardar el reporte con otro nombre (`--report evals/rag/reports/<variante>.json`) y comparar
-   `categories`, `answerable` y `questions[].missing_at_6` / `missing_at_20`.
-3. Antes de dar una mejora por buena, agregar preguntas nuevas que no se usaron para elegir la
-   variante. Estas 30 quedan como referencia fija de la línea base.
+1. Index the same corpus with the same embedding model.
+2. Save the report under a different name (`--report evals/rag/reports/<variant>.json`) and compare `categories`, `answerable`, and `questions[].missing_at_6` / `missing_at_20`.
+3. Before accepting an improvement, add new held-out questions not used to pick the variant. Keep these 30 as a fixed baseline reference.
