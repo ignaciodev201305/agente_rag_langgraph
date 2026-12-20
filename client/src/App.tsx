@@ -9,8 +9,10 @@ import { useChat } from '@/hooks/useChat'
 import { useDocuments } from '@/hooks/useDocuments'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useThreads } from '@/hooks/useThreads'
+import { useI18n } from '@/i18n/I18nProvider'
 
 export default function App() {
+  const { locale, toggleLocale, t } = useI18n()
   const threads = useThreads()
   const chat = useChat(threads.refresh)
   const docs = useDocuments(chat.state.threadId, chat.ensureThreadId)
@@ -64,8 +66,8 @@ export default function App() {
                 ref={toggleRef}
                 variant="ghost"
                 size="icon"
-                aria-label={mobile ? 'Abrir menú' : 'Mostrar barra lateral'}
-                title={mobile ? 'Abrir menú' : 'Mostrar barra lateral'}
+                aria-label={mobile ? t.sidebar.openMenu : t.sidebar.showSidebar}
+                title={mobile ? t.sidebar.openMenu : t.sidebar.showSidebar}
                 aria-expanded={false}
                 aria-controls="sidebar"
                 onClick={openSidebar}
@@ -75,15 +77,24 @@ export default function App() {
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Nueva conversación"
-                title="Nueva conversación"
+                aria-label={t.sidebar.newChat}
+                title={t.sidebar.newChat}
                 onClick={newChat}
               >
                 <NewChatIcon className="size-5" />
               </Button>
             </>
           )}
-          <h1 className="px-2 text-lg font-medium">Agente RAG</h1>
+          <h1 className="px-2 text-lg font-medium">{t.appName}</h1>
+          <Button
+            variant="ghost"
+            className="ml-auto font-mono text-xs uppercase"
+            aria-label={t.language.switchTo}
+            title={t.language.switchTo}
+            onClick={toggleLocale}
+          >
+            {locale === 'en' ? 'EN · ES' : 'ES · EN'}
+          </Button>
         </header>
         <ChatPanel
           state={chat.state}

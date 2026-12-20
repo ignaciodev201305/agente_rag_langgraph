@@ -1,6 +1,7 @@
 // Confirmación para quitar un adjunto con <dialog> nativo: showModal(), Esc y foco los resuelve el navegador.
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/i18n/I18nProvider'
 
 interface Props {
   source: string | null
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function ConfirmDeleteDialog({ source, onConfirm, onCancel }: Props) {
+  const { t } = useI18n()
   const ref = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
@@ -38,11 +40,12 @@ export function ConfirmDeleteDialog({ source, onConfirm, onCancel }: Props) {
       className="m-auto w-[min(28rem,calc(100dvw-2rem))] rounded-2xl border border-border bg-surface p-6 text-foreground shadow-xl"
     >
       <h1 id="confirm-delete-title" className="text-lg font-semibold">
-        ¿Quitar este archivo?
+        {t.deleteDialog.title}
       </h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Se va a quitar <strong className="break-all">{source}</strong> de esta conversación. No se
-        puede deshacer.
+        {t.deleteDialog.bodyBefore}
+        <strong className="break-all">{source}</strong>
+        {t.deleteDialog.bodyAfter}
       </p>
       <div className="mt-6 flex justify-end gap-2">
         <Button
@@ -50,7 +53,7 @@ export function ConfirmDeleteDialog({ source, onConfirm, onCancel }: Props) {
           variant="destructive"
           onClick={() => ref.current?.close('delete')}
         >
-          Quitar
+          {t.deleteDialog.confirm}
         </Button>
         <Button
           type="button"
@@ -58,7 +61,7 @@ export function ConfirmDeleteDialog({ source, onConfirm, onCancel }: Props) {
           data-autofocus
           onClick={() => ref.current?.close('cancel')}
         >
-          Cancelar
+          {t.deleteDialog.cancel}
         </Button>
       </div>
     </dialog>

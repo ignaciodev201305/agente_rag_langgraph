@@ -1,22 +1,8 @@
 // Progreso de una corrida: "Pensando…", tools activas y, en deep, subagente y lista de tareas.
 import type { Todo, TodoStatus } from '@/api/types'
 import { CheckIcon, SpinnerIcon } from '@/components/icons'
+import { useI18n } from '@/i18n/I18nProvider'
 import { cn } from '@/lib/utils'
-
-const TOOL_LABELS: Record<string, string> = {
-  buscar_documentos: 'Buscando en tus documentos',
-  buscar_web: 'Buscando en la web',
-}
-const SUBAGENT_LABELS: Record<string, string> = {
-  investigador_docs: 'Investigador de documentos',
-  investigador_web: 'Investigador web',
-  redactor: 'Redactor',
-}
-const STATUS_LABELS: Record<TodoStatus, string> = {
-  pending: 'pendiente',
-  in_progress: 'en curso',
-  completed: 'completada',
-}
 
 function TodoMark({ status }: { status: TodoStatus }) {
   if (status === 'completed') return <CheckIcon className="size-3.5 text-accent" />
@@ -31,15 +17,16 @@ interface Props {
 }
 
 export function ProgressPanel({ todos, activeSubagent, activeTools }: Props) {
-  const tools = [...new Set(activeTools)].map((t) => TOOL_LABELS[t] ?? t)
+  const { t } = useI18n()
+  const tools = [...new Set(activeTools)].map((tool) => t.progress.tools[tool] ?? tool)
   return (
     <section aria-labelledby="progress-title" className="flex flex-col gap-1.5 pt-1.5">
       <h2 id="progress-title" className="shimmer w-fit text-sm font-medium">
-        Pensando…
+        {t.progress.thinking}
       </h2>
       {(activeSubagent || tools.length > 0) && (
         <p className="text-sm text-muted-foreground">
-          {[activeSubagent && (SUBAGENT_LABELS[activeSubagent] ?? activeSubagent), ...tools]
+          {[activeSubagent && (t.progress.subagents[activeSubagent] ?? activeSubagent), ...tools]
             .filter(Boolean)
             .join(' · ')}
         </p>
@@ -59,7 +46,7 @@ export function ProgressPanel({ todos, activeSubagent, activeTools }: Props) {
               </span>
               <span>
                 {todo.content}
-                <span className="sr-only"> ({STATUS_LABELS[todo.status]})</span>
+                <span className="sr-only"> ({t.progress.todoStatus[todo.status]})</span>
               </span>
             </li>
           ))}

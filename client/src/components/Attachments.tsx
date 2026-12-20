@@ -3,6 +3,7 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog'
 import { CheckIcon, CloseIcon, FileIcon, PaperclipIcon, SpinnerIcon } from '@/components/icons'
+import { useI18n } from '@/i18n/I18nProvider'
 import { MAX_FILES, MAX_MB } from '@/lib/files'
 import { cn } from '@/lib/utils'
 
@@ -13,6 +14,7 @@ interface ButtonProps {
 
 /** Clip que abre el selector de archivos: un <input type=file> nativo dentro de un label. */
 export function AttachButton({ disabled, onFiles }: ButtonProps) {
+  const { t } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
 
   function handleChange(e: ChangeEvent<HTMLInputElement>) {
@@ -22,7 +24,7 @@ export function AttachButton({ disabled, onFiles }: ButtonProps) {
 
   return (
     <label
-      title={`Adjuntar PDF o DOCX (hasta ${MAX_FILES} de ${MAX_MB} MB)`}
+      title={t.attachments.attachTitle(MAX_FILES, MAX_MB)}
       className={cn(
         'grid size-9 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
         'has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-ring',
@@ -30,7 +32,7 @@ export function AttachButton({ disabled, onFiles }: ButtonProps) {
       )}
     >
       <PaperclipIcon className="size-5" />
-      <span className="sr-only">Adjuntar PDF o DOCX</span>
+      <span className="sr-only">{t.attachments.attachAria}</span>
       <input
         ref={inputRef}
         type="file"
@@ -65,19 +67,20 @@ export function AttachmentList({
   onToggle,
   onSelectAll,
 }: ListProps) {
+  const { t } = useI18n()
   const [pending, setPending] = useState<string | null>(null)
   if (sources.length === 0 && !busy) return null
   const allSelected = sources.every((s) => selected.includes(s))
   return (
     <>
-      <ul aria-label="Archivos adjuntos" className="mb-2 flex flex-wrap gap-2 px-1">
+      <ul aria-label={t.attachments.listAria} className="mb-2 flex flex-wrap gap-2 px-1">
         {selectable && (
           <li>
             <button
               type="button"
               aria-pressed={allSelected}
-              aria-label="Todos los archivos"
-              title="Buscar en todos los archivos"
+              aria-label={t.attachments.allAria}
+              title={t.attachments.allTitle}
               disabled={busy}
               onClick={onSelectAll}
               className={cn(
@@ -87,7 +90,7 @@ export function AttachmentList({
                   : 'border-dashed border-border text-muted-foreground hover:bg-muted',
               )}
             >
-              Todos
+              {t.attachments.all}
             </button>
           </li>
         )}
@@ -104,12 +107,12 @@ export function AttachmentList({
               <button
                 type="button"
                 aria-pressed={selectable ? active : undefined}
-                aria-label={`Buscar en ${s}`}
+                aria-label={t.attachments.searchIn(s)}
                 title={
                   selectable
                     ? active
-                      ? 'No buscar en este archivo'
-                      : 'Buscar en este archivo'
+                      ? t.attachments.excludeFile
+                      : t.attachments.includeFile
                     : s
                 }
                 disabled={busy || !selectable}
@@ -134,8 +137,8 @@ export function AttachmentList({
               </button>
               <button
                 type="button"
-                aria-label={`Quitar ${s}`}
-                title="Quitar"
+                aria-label={t.attachments.removeAria(s)}
+                title={t.attachments.remove}
                 disabled={busy}
                 onClick={() => setPending(s)}
                 className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
@@ -148,7 +151,7 @@ export function AttachmentList({
         {busy && (
           <li className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-1.5 text-sm text-muted-foreground">
             <SpinnerIcon />
-            Procesando…
+            {t.attachments.processing}
           </li>
         )}
       </ul>

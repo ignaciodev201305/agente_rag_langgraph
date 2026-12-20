@@ -6,11 +6,7 @@ import { CheckIcon, CopyIcon, DownloadIcon, FileIcon, SparkleIcon } from '@/comp
 import { Markdown } from '@/components/Markdown'
 import { Button } from '@/components/ui/button'
 import type { ChatMessage } from '@/hooks/chatReducer'
-
-const costFormat = new Intl.NumberFormat('es-AR', {
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 6,
-})
+import { useI18n } from '@/i18n/I18nProvider'
 
 /** Avatar del agente, compartido con la respuesta en curso y el progreso. */
 export function AgentAvatar() {
@@ -22,6 +18,7 @@ export function AgentAvatar() {
 }
 
 function CopyButton({ text }: { text: string }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -32,8 +29,8 @@ function CopyButton({ text }: { text: string }) {
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={copied ? 'Respuesta copiada' : 'Copiar respuesta'}
-      title={copied ? 'Copiado' : 'Copiar'}
+      aria-label={copied ? t.message.copiedAria : t.message.copyAria}
+      title={copied ? t.message.copied : t.message.copy}
       onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}
       className="text-muted-foreground hover:text-foreground"
     >
@@ -57,6 +54,7 @@ export function MessageView({
   versions = {},
   docsKnown = true,
 }: MessageViewProps) {
+  const { t } = useI18n()
   const [openCitation, setOpenCitation] = useState<number | null>(null)
   // Chip que abrió el panel: al cerrarlo, el foco vuelve ahí.
   const triggerRef = useRef<HTMLElement | null>(null)
@@ -80,7 +78,7 @@ export function MessageView({
     return (
       <li className="flex flex-col items-end gap-1">
         <p className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
-          <span className="sr-only">Vos: </span>
+          <span className="sr-only">{t.message.youPrefix}</span>
           {message.content}
         </p>
         {message.sources && message.sources.length > 0 && (
@@ -88,35 +86,38 @@ export function MessageView({
             className="max-w-[85%] truncate px-2 text-xs text-muted-foreground"
             title={message.sources.join(', ')}
           >
-            Alcance: {message.sources.join(', ')}
+            {t.message.scopePrefix}
+            {message.sources.join(', ')}
           </p>
         )}
       </li>
     )
   }
   const { usage } = message
+  const costFormat = new Intl.NumberFormat(t.numberLocale, {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 6,
+  })
   return (
     <li className="flex gap-3">
       <AgentAvatar />
       <div className="min-w-0 flex-1 pt-1">
-        <span className="sr-only">Agente: </span>
+        <span className="sr-only">{t.message.agentPrefix}</span>
         <Markdown
           text={message.content}
           citations={citations}
           onCitationClick={openCitationAt}
         />
         {message.incomplete && (
-          <p className="mt-3 text-sm text-muted-foreground">La respuesta quedó incompleta.</p>
+          <p className="mt-3 text-sm text-muted-foreground">{t.message.incomplete}</p>
         )}
         {message.truncated && (
           <p className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            Respuesta truncada: se alcanzó el tope de consumo y puede estar incompleta.
+            {t.message.truncated}
           </p>
         )}
         {message.unsourced && (
-          <p className="mt-3 text-sm text-muted-foreground">
-            Esta respuesta no cita tus documentos ni fuentes web: verificala antes de usarla.
-          </p>
+          <p className="mt-3 text-sm text-muted-foreground">{t.message.unsourced}</p>
         )}
         {message.documentId && (
           <a
@@ -127,8 +128,8 @@ export function MessageView({
               <FileIcon className="size-5" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-sm font-medium">Descargar informe (DOCX)</span>
-              <span className="text-xs text-muted-foreground">Documento de Word</span>
+              <span className="text-sm font-medium">{t.message.downloadReport}</span>
+              <span className="text-xs text-muted-foreground">{t.message.wordDocument}</span>
             </span>
             <DownloadIcon className="size-5 text-muted-foreground" />
           </a>
@@ -137,8 +138,7 @@ export function MessageView({
           <CopyButton text={message.content} />
           {usage && (
             <span>
-              Costo: US$ {costFormat.format(usage.cost_usd)} · {usage.tokens} tokens ·{' '}
-              {usage.searches} búsquedas
+              {t.message.costLabel(costFormat.format(usage.cost_usd), usage.tokens, usage.searches)}
             </span>
           )}
         </div>

@@ -9,13 +9,8 @@ import { ProgressPanel } from '@/components/ProgressPanel'
 import { Button } from '@/components/ui/button'
 import type { ChatState } from '@/hooks/chatReducer'
 import type { DocumentsState } from '@/hooks/useDocuments'
+import { useI18n } from '@/i18n/I18nProvider'
 import { cn } from '@/lib/utils'
-
-const SUGGESTIONS = [
-  'Resumí los archivos que adjunté',
-  'Buscá en la web las novedades de LangGraph',
-  '¿Qué temas cubren mis archivos?',
-]
 
 interface Props {
   state: ChatState
@@ -26,6 +21,7 @@ interface Props {
 }
 
 export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props) {
+  const { t } = useI18n()
   const [mode, setMode] = useState<Mode>('fast')
   const streaming = state.status === 'streaming'
   const empty = state.messages.length === 0 && !streaming
@@ -79,12 +75,9 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
         {empty ? (
           <div className="mx-auto flex max-w-3xl flex-col items-center gap-3 px-4 pb-8 text-center">
             <h2 className="brand-text text-3xl font-semibold tracking-tight sm:text-4xl">
-              Hola, ¿en qué te ayudo?
+              {t.chat.greeting}
             </h2>
-            <p className="max-w-md text-muted-foreground">
-              Adjuntá PDF o DOCX con el clip y preguntá sobre ellos o sobre la web. Si querés un
-              informe en DOCX, pedíselo.
-            </p>
+            <p className="max-w-md text-muted-foreground">{t.chat.subtitle}</p>
           </div>
         ) : (
           <ul className="mx-auto flex max-w-3xl flex-col gap-8 px-4 pt-6 pb-10">
@@ -123,8 +116,8 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
           <Button
             variant="outline"
             size="icon"
-            aria-label="Ir al final"
-            title="Ir al final"
+            aria-label={t.chat.scrollToBottom}
+            title={t.chat.scrollToBottom}
             onClick={() => {
               stickRef.current = true
               bottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' })
@@ -165,8 +158,8 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
             </ul>
             <button
               type="button"
-              aria-label="Descartar aviso"
-              title="Descartar aviso"
+              aria-label={t.chat.dismissWarning}
+              title={t.chat.dismissWarning}
               onClick={docs.dismissWarnings}
               className="-mt-0.5 shrink-0 rounded-full p-1 opacity-70 transition-opacity hover:opacity-100"
             >
@@ -189,8 +182,8 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
           onAbort={onAbort}
         />
         {empty ? (
-          <ul className="mt-4 flex flex-wrap justify-center gap-2" aria-label="Sugerencias">
-            {SUGGESTIONS.map((s) => (
+          <ul className="mt-4 flex flex-wrap justify-center gap-2" aria-label={t.chat.suggestionsAria}>
+            {t.chat.suggestions.map((s) => (
               <li key={s}>
                 <button
                   type="button"
@@ -204,9 +197,7 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
             ))}
           </ul>
         ) : (
-          <p className="mt-2 text-center text-xs text-muted-foreground">
-            El agente puede equivocarse. Verificá la información importante.
-          </p>
+          <p className="mt-2 text-center text-xs text-muted-foreground">{t.chat.disclaimer}</p>
         )}
       </div>
     </main>

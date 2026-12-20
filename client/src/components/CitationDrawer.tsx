@@ -5,7 +5,8 @@ import { useEffect, useId, useRef } from 'react'
 import type { Citation } from '@/api/types'
 import { CloseIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { STALE_CITATION_NOTICE, isStaleCitation, versionLabel } from '@/lib/citations'
+import { useI18n } from '@/i18n/I18nProvider'
+import { isStaleCitation, versionLabel } from '@/lib/citations'
 
 interface Props {
   citations: Citation[]
@@ -29,6 +30,7 @@ export function CitationDrawer({
   versions,
   known,
 }: Props) {
+  const { t } = useI18n()
   const titleId = useId()
   const panelRef = useRef<HTMLElement>(null)
   const citation = citations[index]
@@ -61,25 +63,27 @@ export function CitationDrawer({
       >
         <header className="flex items-start gap-3 border-b border-border p-4">
           <div className="min-w-0 flex-1">
-            <p className="text-xs tracking-wide text-muted-foreground uppercase">Evidencia citada</p>
+            <p className="text-xs tracking-wide text-muted-foreground uppercase">
+              {t.citation.eyebrow}
+            </p>
             <h2 id={titleId} className="mt-1 text-base font-medium break-all">
               {citation.source}
             </h2>
             <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {citation.page !== null && <span>Página {citation.page}</span>}
+              {citation.page !== null && <span>{t.citation.page(citation.page)}</span>}
               {citation.doc_version && (
                 <span title={citation.doc_version}>{versionLabel(citation.doc_version)}</span>
               )}
             </p>
           </div>
-          <Button variant="ghost" size="icon-sm" aria-label="Cerrar la evidencia" onClick={onClose}>
+          <Button variant="ghost" size="icon-sm" aria-label={t.citation.closeAria} onClick={onClose}>
             <CloseIcon />
           </Button>
         </header>
 
         {stale && (
           <p className="border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">
-            {STALE_CITATION_NOTICE}
+            {t.citation.staleNotice}
           </p>
         )}
 
@@ -92,22 +96,22 @@ export function CitationDrawer({
           <footer className="flex items-center justify-between gap-2 border-t border-border p-3">
             <Button
               variant="outline"
-              aria-label="Cita anterior"
+              aria-label={t.citation.prevAria}
               disabled={index === 0}
               onClick={() => onNavigate(index - 1)}
             >
-              Anterior
+              {t.citation.prev}
             </Button>
             <span className="text-xs text-muted-foreground">
               {index + 1} / {citations.length}
             </span>
             <Button
               variant="outline"
-              aria-label="Cita siguiente"
+              aria-label={t.citation.nextAria}
               disabled={index === citations.length - 1}
               onClick={() => onNavigate(index + 1)}
             >
-              Siguiente
+              {t.citation.next}
             </Button>
           </footer>
         )}

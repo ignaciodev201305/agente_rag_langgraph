@@ -8,6 +8,7 @@ import { ArrowUpIcon, StopIcon } from '@/components/icons'
 import { ModeSelect } from '@/components/ModeSelect'
 import { Button } from '@/components/ui/button'
 import type { DocumentsState } from '@/hooks/useDocuments'
+import { useI18n } from '@/i18n/I18nProvider'
 import { cn } from '@/lib/utils'
 
 const MAX_QUERY_CHARS = 4000
@@ -38,6 +39,7 @@ export function Composer({
   onSend,
   onAbort,
 }: Props) {
+  const { t } = useI18n()
   const [text, setText] = useState('')
   const [dragging, setDragging] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
@@ -95,13 +97,13 @@ export function Composer({
         onSelectAll={docs.selectAll}
       />
       <label htmlFor="chat-input" className="sr-only">
-        Escribí tu pregunta
+        {t.composer.inputLabel}
       </label>
       <textarea
         id="chat-input"
         rows={1}
         maxLength={MAX_QUERY_CHARS}
-        placeholder={dragging ? 'Soltá los archivos para adjuntarlos' : 'Preguntá lo que quieras'}
+        placeholder={dragging ? t.composer.dropPlaceholder : t.composer.placeholder}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -117,8 +119,8 @@ export function Composer({
           <Button
             size="icon"
             className="rounded-full"
-            aria-label="Detener"
-            title="Detener"
+            aria-label={t.composer.stop}
+            title={t.composer.stop}
             onClick={onAbort}
           >
             <StopIcon className="size-5" />
@@ -128,8 +130,8 @@ export function Composer({
             type="submit"
             size="icon"
             className="rounded-full"
-            aria-label="Enviar"
-            title="Enviar (Enter)"
+            aria-label={t.composer.send}
+            title={t.composer.sendTitle}
             disabled={blocked || docs.busy || !text.trim()}
           >
             <ArrowUpIcon className="size-5" />

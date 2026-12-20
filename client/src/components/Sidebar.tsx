@@ -2,6 +2,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { CloseIcon, PanelLeftIcon, SparkleIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useI18n } from '@/i18n/I18nProvider'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export function Sidebar({ mobile, open, onClose, triggerRef, children }: Props) {
+  const { t } = useI18n()
   const ref = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
 
@@ -49,8 +51,8 @@ export function Sidebar({ mobile, open, onClose, triggerRef, children }: Props) 
   }, [mobile, open, onClose])
 
   const drawerProps = mobile
-    ? ({ popover: 'manual', role: 'dialog', 'aria-modal': open, 'aria-label': 'Menú' } as const)
-    : ({ 'aria-label': 'Barra lateral' } as const)
+    ? ({ popover: 'manual', role: 'dialog', 'aria-modal': open, 'aria-label': t.sidebar.menuAria } as const)
+    : ({ 'aria-label': t.sidebar.sidebarAria } as const)
 
   return (
     <aside
@@ -67,14 +69,14 @@ export function Sidebar({ mobile, open, onClose, triggerRef, children }: Props) 
         <div className="flex h-14 items-center justify-between px-3">
           <span className="flex items-center gap-2 px-1 font-semibold">
             <SparkleIcon className="size-5 text-accent" />
-            Agente RAG
+            {t.appName}
           </span>
           <Button
             ref={closeRef}
             variant="ghost"
             size="icon"
-            aria-label={mobile ? 'Cerrar menú' : 'Ocultar barra lateral'}
-            title={mobile ? 'Cerrar menú' : 'Ocultar barra lateral'}
+            aria-label={mobile ? t.sidebar.closeMenu : t.sidebar.hideSidebar}
+            title={mobile ? t.sidebar.closeMenu : t.sidebar.hideSidebar}
             onClick={onClose}
           >
             {mobile ? <CloseIcon className="size-5" /> : <PanelLeftIcon className="size-5" />}
