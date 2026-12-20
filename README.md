@@ -125,6 +125,7 @@ START → route → fast_agent ─┬→ export_docx (si hay DocumentModel) → 
 - `deep_agent` toma el semáforo global (`DEEP_CONCURRENCY`) y corre con el presupuesto de `RunBudget.from_settings`. Al estado de afuera solo suma la respuesta final del orquestador, no los mensajes internos (`task`, todos, archivos). Si no hay texto final, escribe un resumen del estado. Si se generó informe, lo adjunta a esa respuesta entre `<informe_entregado>` y `</informe_entregado>`: el modelo lo ve en los turnos siguientes (para ampliarlo o responder sobre él) y el usuario ve solo lo que va antes (`visible_text`).
 - `export_docx` (3 reintentos) escribe el DOCX en `DOCX_DIR/<turn_id>.docx` (atómico) y guarda `document_id`; un reintento sobrescribe el mismo archivo, y si ya hay `document_id` no repite el export.
 - Los agentes internos se construyen con `checkpointer=False`: corren dentro de un nodo y solo el grafo padre persiste estado.
+- **Citas.** `buscar_documentos` registra cada pasaje devuelto en `AgentContext.citations` (id corto, archivo, `doc_version`, página, índice y texto acotado, sin duplicados). Al cerrar el turno, el nodo del agente se lleva esos pasajes y los guarda en `additional_kwargs` del AIMessage final: es la copia que sobrevive al historial rápido (que descarta los `ToolMessage`) y al reload del hilo. De ahí salen `TurnResult.citations`, el evento `done` y `GET /api/threads/{id}`.
 
 **`truncated`.** Queda en `true` si se agotó algún tope del presupuesto (tokens, USD, búsquedas, tool calls) o el tiempo; la respuesta es parcial y `usage` informa el consumo.
 
@@ -140,10 +141,10 @@ Todos los endpoints `/api/*` exigen el header `X-API-Key` (valor de `API_KEY`); 
 |---|---|
 | `POST /api/chat` | Chat por SSE (default) o JSON con `"stream": false` |
 | `GET /api/threads?limit=20&offset=0` | Conversaciones, la más reciente primero (`limit` de 1 a 100) |
-| `GET /api/threads/{thread_id}` | Mensajes `human` y `ai` con texto (sin tools); 404 si no existe, 422 si no es un UUID |
+| `GET /api/threads/{thread_id}` | Mensajes `human` y `ai` con texto (sin tools) y, en cada respuesta, las `citations` del turno; 404 si no existe, 422 si no es un UUID |
 | `GET /api/threads/{thread_id}/context` | Ocupación del contexto en el último turno (`tokens`, `summary_at`, `window`, `model`) o `null`; 404 si no existe |
 | `POST /api/threads/{thread_id}/documents` | Adjunta PDF/DOCX a una conversación (multipart, campo `files`) |
-| `GET /api/threads/{thread_id}/documents` | Lista los archivos adjuntos a una conversación |
+| `GET /api/threads/{thread_id}/documents` | Lista los archivos adjuntos a una conversación y la versión activa de cada uno (`versions`) |
 | `DELETE /api/threads/{thread_id}/documents/{source}` | Quita un archivo de una conversación; 404 si no existía |
 | `GET /api/documents/generated/{document_id}` | Descarga el informe DOCX; 400 si el id no es un UUID, 404 si no existe o venció |
 
@@ -179,12 +180,17 @@ Respuesta con `stream=false`:
   "answer": "...",
   "thread_id": "5fde86b3-b997-49f8-bc85-4a2866d087fa",
   "document_id": null,
-  "usage": {"tokens": 105, "searches": 0, "tool_calls": 4, "cost_usd": 0.00012},
+  "usage": {"tokens": 105, "searches": 1, "tool_calls": 4, "cost_usd": 0.00012},
   "truncated": false,
   "unsourced": false,
-  "context": {"tokens": 8432, "summary_at": 170000, "window": 200000, "model": "anthropic/claude-haiku-5.5"}
+  "context": {"tokens": 8432, "summary_at": 170000, "window": 200000, "model": "anthropic/claude-haiku-5.5"},
+  "citations": [
+    {"id": "c1", "source": "informe.pdf", "doc_version": "0192abcd12345678-9f3a1b2c", "page": 3, "chunk_index": 4, "excerpt": "El plazo de entrega es de 30 días corridos."}
+  ]
 }
 ```
+
+`citations` lista solo los fragmentos que `buscar_documentos` devolvió **en ese turno**: el `id` corto (`c1`, `c2`, …), el archivo, su `doc_version`, la página (solo PDF), el índice del chunk y el texto recuperado (hasta 1500 caracteres). El cliente enlaza únicamente las referencias que coinciden con una de ellas; el resto queda como texto plano.
 
 Con `stream=false` la corrida **no se cancela** si el cliente se desconecta: sigue hasta terminar (el presupuesto y `DEEP_TIMEOUT_S` la acotan). Con SSE sí se cancela.
 
@@ -201,7 +207,7 @@ Si el grafo falla: 500 con `{"detail": "Error interno"}`, sin stack. Por cada re
 | `token` | `{"text": "..."}` | Un fragmento de la respuesta al usuario. Solo del agente que responde: el rápido, o el orquestador en deep. **Nunca** de los subagentes ni del resumen automático |
 | `progress` | `{"todos": [{"content": "...", "status": "pending\|in_progress\|completed"}], "active_subagent": "investigador_docs" \| "investigador_web" \| "redactor" \| null}` | Solo en `deep`: cuando cambia la lista de todos (`write_todos`), cuando el orquestador delega con `task` (`active_subagent` = el subagente) y cuando esa delegación termina (`active_subagent: null`) |
 | `tool` | `{"name": "buscar_documentos" \| "buscar_web", "status": "start" \| "end"}` | Una tool empieza o termina (también las de los subagentes) |
-| `done` | `{"thread_id": "...", "answer": "...", "document_id": "..."?, "usage": {"tokens", "searches", "tool_calls", "cost_usd"}, "truncated": false, "unsourced": false, "context": {"tokens", "summary_at", "window", "model"}?}` | Último evento de una corrida exitosa. `answer` es la respuesta tal como quedó guardada (la misma que devuelve después `GET /api/threads/{id}`): el cliente la usa en lugar de los `token` acumulados, que pueden incluir texto de pasos intermedios. `document_id` solo está si se generó un informe (se descarga en `/api/documents/generated/{document_id}`). `unsourced`: en fast, la respuesta no cita fuentes aunque había documentos. `context`: pico de tokens de entrada del agente que respondió (fast u orquestador deep), la ventana efectiva (`CONTEXT_WINDOW_TOKENS`) y el punto en que se resume el historial (85 % de esa ventana). El cliente lo muestra como un anillo que se llena contra la ventana, junto al selector de modo |
+| `done` | `{"thread_id": "...", "answer": "...", "document_id": "..."?, "usage": {"tokens", "searches", "tool_calls", "cost_usd"}, "truncated": false, "unsourced": false, "context": {"tokens", "summary_at", "window", "model"}?, "citations": [...]}` | Último evento de una corrida exitosa. `answer` es la respuesta tal como quedó guardada (la misma que devuelve después `GET /api/threads/{id}`): el cliente la usa en lugar de los `token` acumulados, que pueden incluir texto de pasos intermedios. `document_id` solo está si se generó un informe (se descarga en `/api/documents/generated/{document_id}`). `unsourced`: en fast, la respuesta no cita fuentes aunque había documentos. `context`: pico de tokens de entrada del agente que respondió (fast u orquestador deep), la ventana efectiva (`CONTEXT_WINDOW_TOKENS`) y el punto en que se resume el historial (85 % de esa ventana). El cliente lo muestra como un anillo que se llena contra la ventana, junto al selector de modo. `citations`: fragmentos recuperados en el turno, con `id`, `source`, `doc_version`, `page`, `chunk_index` y `excerpt` (mismo formato que `GET /api/threads/{id}`) |
 | `error` | `{"message": "..."}` | La corrida falló. Mensaje genérico en español, sin stack (el detalle queda en el log del servidor) |
 
 Orden: cualquier cantidad de `token`, `progress` y `tool` intercalados, y al final **exactamente un** `done` o un `error`; después de cualquiera de los dos el stream termina. Un `error` nunca va seguido de `done`. Si el cliente se desconecta, la corrida se cancela. No se emiten keep-alives: en `deep` puede haber silencios largos entre eventos (hasta `DEEP_TIMEOUT_S`).
@@ -214,7 +220,7 @@ event: token
 data: {"text":"Según "}
 
 event: done
-data: {"thread_id":"5fde86b3-b997-49f8-bc85-4a2866d087fa","answer":"Según el contrato…","usage":{"tokens":105,"searches":0,"tool_calls":4,"cost_usd":0.00012},"truncated":false,"unsourced":false,"context":{"tokens":8432,"summary_at":170000,"window":200000,"model":"anthropic/claude-haiku-5.5"}}
+data: {"thread_id":"5fde86b3-b997-49f8-bc85-4a2866d087fa","answer":"Según el contrato…","usage":{"tokens":105,"searches":1,"tool_calls":4,"cost_usd":0.00012},"truncated":false,"unsourced":false,"context":{"tokens":8432,"summary_at":170000,"window":200000,"model":"anthropic/claude-haiku-5.5"},"citations":[{"id":"c1","source":"contrato.pdf","doc_version":"0192abcd12345678-9f3a1b2c","page":2,"chunk_index":1,"excerpt":"El contrato se renueva automáticamente por un año."}]}
 ```
 
 ### Conversaciones
@@ -225,7 +231,8 @@ El contenido de cada conversación vive en el checkpointer; un thread se registr
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/api/threads?limit=20&offset=0"
 # {"items": [{"thread_id": "...", "title": "...", "updated_at": "..."}], "limit": 20, "offset": 0, "next_offset": null}
 curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/api/threads/<uuid>
-# [{"role": "human", "content": "..."}, {"role": "ai", "content": "..."}]
+# [{"role": "human", "content": "...", "citations": []},
+#  {"role": "ai", "content": "...", "citations": [{"id": "c1", "source": "contrato.pdf", ...}]}]
 ```
 
 `next_offset` es el `offset` de la página siguiente, o `null` en la última.
@@ -240,8 +247,8 @@ La pregunta puede acotarse a algunos de esos archivos con `sources`; el filtro s
 THREAD=$(python -c "import uuid; print(uuid.uuid4())")
 curl -X POST "http://127.0.0.1:8000/api/threads/$THREAD/documents" -H "X-API-Key: $API_KEY" \
   -F "files=@contrato.pdf" -F "files=@anexo.docx"
-# {"files": [{"name": "contrato.pdf", "chunks": 14}, ...], "rejected": [{"name": "...", "reason": "..."}]}
-curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/api/threads/$THREAD/documents"   # {"sources": [...]}
+# {"files": [{"name": "contrato.pdf", "chunks": 14, "pages_total": 16, "empty_pages": [], "warning": null}, ...], "rejected": [{"name": "...", "reason": "..."}]}
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/api/threads/$THREAD/documents"   # {"sources": [...], "versions": {"a.pdf": "0192abcd..."}}
 curl -X DELETE -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/api/threads/$THREAD/documents/contrato.pdf"
 curl -H "X-API-Key: $API_KEY" -OJ http://127.0.0.1:8000/api/documents/generated/<document_id>
 ```
@@ -252,6 +259,7 @@ Límites del upload:
 - Tope de `MAX_UPLOAD_MB` por archivo (default 20), validado mientras se lee en chunks de 1 MB.
 - Hasta 10 archivos por request (400 si hay más). Un archivo rechazado no frena a los demás: la respuesta lista **todos** los procesados en `files` y los rechazados en `rejected`.
 - El nombre se reduce a su basename (`../../x.pdf` queda `x.pdf`); un nombre vacío se rechaza. Subir un archivo con el mismo nombre reemplaza al anterior.
+- Un PDF con páginas sin texto extraíble (hojas en blanco, escaneos, anexos en imagen) se indexa igual con las páginas legibles: la respuesta trae `pages_total` y `empty_pages` (1-based, como las citas) y, si la extracción fue parcial, un `warning` legible que el cliente muestra como aviso informativo. Un PDF sin texto en ninguna página se rechaza. Los `.docx` no tienen páginas: `pages_total` es `null` y `empty_pages` queda vacío.
 - El body se acota antes de procesarlo: 64 KB para JSON y 10 archivos de `MAX_UPLOAD_MB` más 1 MB para multipart (413 si lo supera). Se controla por `Content-Length` y también contando los bytes recibidos, así que aplica a bodies chunked.
 - Protección CSRF: los `POST` y `DELETE` que vienen de otro sitio se rechazan con 403 antes de leer el body. Se acepta el pedido si `Sec-Fetch-Site` es `same-origin`/`none` o si `Origin` está en `ALLOWED_ORIGINS`; sin esos headers (curl, scripts) pasa. Hace falta porque el proxy de Vite agrega la API key a todo pedido que llega a su puerto, incluido un POST simple desde una página ajena.
 - El nombre de descarga del DOCX sale del título del informe (se lee del propio archivo).
@@ -273,6 +281,7 @@ npm --prefix client run dev      # http://127.0.0.1:5173, requiere el backend en
   - historial de conversaciones;
   - costo por respuesta y aviso `truncated`;
   - descarga del DOCX;
+  - citas clicables: cada referencia del texto que coincide con un fragmento recuperado abre el panel de evidencia con archivo, página, versión y el texto del fragmento (nunca el PDF original). Si el archivo se reemplazó o se quitó del hilo, el panel lo avisa;
   - adjuntar PDF/DOCX a cada conversación con el clip o arrastrándolos al cuadro de texto, y quitarlos con confirmación.
 - **Seguridad**: el markdown del modelo se sanea con el Sanitizer API nativo (`setHTML` con allowlist). Si el navegador no lo tiene, se usa DOMPurify cargado bajo demanda. Los links solo pueden ser http(s) y se abren con `rel="noopener noreferrer"`.
 - **Verificación**: `npm --prefix client run lint`, `typecheck`, `test` (Vitest) y `build`. El e2e (`npm --prefix client run e2e`, Playwright) levanta `uvicorn tests.e2e_app:app` en el puerto 8754 (`E2E_API_PORT`) con modelos fake y Vite en el 5174 (`E2E_WEB_PORT`). Requiere `.venv` y `npx playwright install chromium`. No corre en CI.

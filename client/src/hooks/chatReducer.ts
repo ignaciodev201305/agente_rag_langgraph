@@ -1,5 +1,5 @@
 // Estado del chat como reducer puro: tokens, progreso, tools, cierre, error y abortar.
-import type { ContextUsage, SseEvent, Todo, ThreadMessage, Usage } from '@/api/types'
+import type { Citation, ContextUsage, SseEvent, Todo, ThreadMessage, Usage } from '@/api/types'
 
 export interface ChatMessage {
   id: number
@@ -13,6 +13,8 @@ export interface ChatMessage {
   incomplete?: boolean
   /** Archivos en los que se buscó para esta pregunta; ausente si se usaron todos. */
   sources?: string[]
+  /** Pasajes recuperados en el turno: la evidencia que abre cada cita de la respuesta. */
+  citations?: Citation[]
 }
 
 export interface ChatState {
@@ -113,6 +115,7 @@ function applyEvent(state: ChatState, event: SseEvent): ChatState {
             truncated: event.truncated,
             documentId: event.documentId,
             unsourced: event.unsourced,
+            citations: event.citations,
           },
         ],
         context: event.context ?? state.context,
@@ -150,7 +153,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...initialChatState,
         threadId: action.threadId,
         context: action.context ?? null,
-        messages: action.messages.map((m, i) => ({ id: i + 1, role: m.role, content: m.content })),
+        messages: action.messages.map((m, i) => ({
+          id: i + 1,
+          role: m.role,
+          content: m.content,
+          // Las citas del turno se guardan con la respuesta: al recargar el hilo siguen ahí.
+          citations: m.citations ?? [],
+        })),
         nextId: action.messages.length + 1,
       }
     case 'assign':

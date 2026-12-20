@@ -1,6 +1,8 @@
 """Contexto de ejecución inyectado a las tools (`context_schema`), invisible al modelo."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from schemas import Citation
 
 
 @dataclass
@@ -18,3 +20,7 @@ class AgentContext:
     # Subconjunto elegido por el usuario para este turno; None significa "todos" y solo
     # `buscar_documentos` lo usa para acotar la búsqueda.
     selected_sources: tuple[str, ...] | None = None
+    # Colector de los pasajes que devolvió `buscar_documentos` en el turno: de acá salen las
+    # citas de la respuesta. Es una lista mutable porque la comparten las tools (también las
+    # de los subagentes del modo deep) y el grafo; la vacía el grafo al cerrar el turno.
+    citations: list[Citation] = field(default_factory=list)

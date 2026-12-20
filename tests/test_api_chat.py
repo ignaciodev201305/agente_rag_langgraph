@@ -165,9 +165,19 @@ def test_stream_fast_emits_tokens_tool_and_done(tmp_path):
     done = events[-1][1]
     # Sin document_id en fast. `answer` es la respuesta persistida (no el texto concatenado
     # de todas las llamadas al modelo).
-    assert set(done) == {"thread_id", "usage", "truncated", "answer", "unsourced", "context"}
+    assert set(done) == {
+        "thread_id",
+        "usage",
+        "truncated",
+        "answer",
+        "unsourced",
+        "context",
+        "citations",
+    }
     assert done["answer"] and done["answer"] in "Hola mundo cruel."
     assert done["unsourced"] is False
+    # No hubo búsqueda documental: el turno no tiene citas.
+    assert done["citations"] == []
     # Ventana efectiva por defecto (200k): el historial se resume al 85 %.
     assert done["context"]["tokens"] > 0
     assert done["context"]["window"] == 200_000
@@ -206,6 +216,23 @@ def test_subagent_tokens_do_not_leak_into_token_events(tmp_path):
     text = "".join(p["text"] for n, p in events if n == "token")
     assert text == "Informe listo."
     assert "subagente" not in text and "Hallazgo" not in text
+
+
+def test_deep_done_includes_the_citations_of_the_researcher(tmp_path):
+    thread = str(uuid.uuid4())
+    with make_client(tmp_path, deep=[]) as client:
+        _upload_one(client, thread, "cielo.pdf", tmp_path, "El cielo es azul")
+        events = parse_sse(
+            chat(client, mode="deep", thread_id=thread, query="informe del cielo").text
+        )
+        done = events[-1][1]
+        assert done["document_id"]
+        history = client.get(f"/api/threads/{thread}", headers=HEADERS).json()
+    # El pasaje lo recuperó el subagente, pero la cita queda en la respuesta del turno.
+    assert [(c["source"], c["page"]) for c in done["citations"]] == [("cielo.pdf", 1)]
+    assert done["citations"][0]["doc_version"]
+    assert "cielo" in done["citations"][0]["excerpt"].lower()
+    assert history[-1]["citations"] == done["citations"]
 
 
 def test_translator_filters_by_namespace_and_metadata():
@@ -411,10 +438,10 @@ def test_multi_turn_same_thread_keeps_history(tmp_path):
         history = client.get(f"/api/threads/{thread}", headers=HEADERS)
     assert history.status_code == 200
     assert history.json() == [
-        {"role": "human", "content": "uno"},
-        {"role": "ai", "content": "Primera."},
-        {"role": "human", "content": "dos"},
-        {"role": "ai", "content": "Segunda."},
+        {"role": "human", "content": "uno", "citations": []},
+        {"role": "ai", "content": "Primera.", "citations": []},
+        {"role": "human", "content": "dos", "citations": []},
+        {"role": "ai", "content": "Segunda.", "citations": []},
     ]
 
 
@@ -425,6 +452,87 @@ def test_thread_history_excludes_tool_messages(tmp_path):
         history = client.get(f"/api/threads/{thread}", headers=HEADERS).json()
     assert [m["role"] for m in history] == ["human", "ai"]
     assert history[-1]["content"] == "Listo."
+
+
+def _upload_one(client: TestClient, thread: str, name: str, tmp_path: Path, text: str) -> None:
+    """Sube un PDF de una página con `text` y el nombre `name` a la conversación."""
+    pdf = make_pdf(tmp_path / f"upload-{name}", [text])
+    resp = client.post(
+        f"/api/threads/{thread}/documents",
+        files=[("files", (name, pdf.read_bytes()))],
+        headers=HEADERS,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def _docs_turn():
+    """Modelo que busca en los documentos y responde citando archivo y página."""
+    return make_model(
+        [
+            tool_call_message("buscar_documentos", {"consulta": "días de soporte"}, "c1"),
+            text_message("Ofrece 30 días de soporte (propuesta_a.pdf, p. 1)."),
+        ]
+    )
+
+
+def test_stream_done_includes_the_citations_of_the_turn(tmp_path):
+    thread = str(uuid.uuid4())
+    with make_client(tmp_path, fast_model=_docs_turn()) as client:
+        _upload_one(
+            client, thread, "propuesta_a.pdf", tmp_path, "La propuesta A ofrece 30 dias de soporte"
+        )
+        done = parse_sse(chat(client, thread_id=thread).text)[-1][1]
+        history = client.get(f"/api/threads/{thread}", headers=HEADERS).json()
+
+    (citation,) = done["citations"]
+    assert citation["id"] == "c1"
+    assert citation["source"] == "propuesta_a.pdf"
+    assert citation["page"] == 1
+    assert citation["doc_version"]
+    assert "30 dias de soporte" in citation["excerpt"]
+    # La misma cita queda adjunta a la respuesta guardada: sobrevive al reload del hilo.
+    assert history[-1]["citations"] == done["citations"]
+
+
+def test_non_stream_response_includes_the_citations_of_the_turn(tmp_path):
+    thread = str(uuid.uuid4())
+    with make_client(tmp_path, fast_model=_docs_turn()) as client:
+        _upload_one(
+            client, thread, "propuesta_a.pdf", tmp_path, "La propuesta A ofrece 30 dias de soporte"
+        )
+        body = chat(client, stream=False, thread_id=thread).json()
+    assert body["answer"] == "Ofrece 30 días de soporte (propuesta_a.pdf, p. 1)."
+    assert [(c["source"], c["page"]) for c in body["citations"]] == [("propuesta_a.pdf", 1)]
+    assert body["citations"][0]["excerpt"]
+
+
+def test_history_keeps_the_original_version_after_replacing_the_file(tmp_path):
+    thread = str(uuid.uuid4())
+    with make_client(tmp_path, fast_model=_docs_turn()) as client:
+        _upload_one(
+            client, thread, "propuesta_a.pdf", tmp_path, "La propuesta A ofrece 30 dias de soporte"
+        )
+        done = parse_sse(chat(client, thread_id=thread).text)[-1][1]
+        original = done["citations"][0]
+        # Re-subir el mismo nombre crea una versión nueva y borra los chunks anteriores.
+        _upload_one(
+            client,
+            thread,
+            "propuesta_a.pdf",
+            tmp_path,
+            "La propuesta A ahora ofrece 60 dias de soporte",
+        )
+        versions = client.get(
+            f"/api/threads/{thread}/documents", headers=HEADERS
+        ).json()["versions"]
+
+        history = client.get(f"/api/threads/{thread}", headers=HEADERS).json()
+
+    assert versions["propuesta_a.pdf"] != original["doc_version"]
+    # La cita del turno anterior conserva su versión y su texto, no la versión nueva.
+    (kept,) = history[-1]["citations"]
+    assert kept["doc_version"] == original["doc_version"]
+    assert kept["excerpt"] == original["excerpt"]
 
 
 def test_threads_list_and_pagination(tmp_path):

@@ -7,7 +7,7 @@ import pytest
 from docx import Document as DocxDocument
 from langchain_core.embeddings import DeterministicFakeEmbedding
 
-from persistence.rag.loader import load_file
+from persistence.rag.loader import PdfCoverage, load_file, load_file_with_coverage
 from persistence.rag.store import DocumentStore
 
 
@@ -147,6 +147,61 @@ def test_rejects_pdf_with_too_many_pages(tmp_path, monkeypatch):
     monkeypatch.setattr(loader, "MAX_PDF_PAGES", 1)
     with pytest.raises(ValueError, match="páginas"):
         load_file(str(path), path.name)
+
+
+def test_load_file_with_coverage_is_one_based(tmp_path):
+    """La cobertura cuenta desde 1; la metadata de PyPDFLoader sigue siendo 0-based."""
+    pdf = make_pdf(tmp_path / "a.pdf", ["Texto p1", "", "Texto p3"])
+    docs, coverage = load_file_with_coverage(str(pdf), "contrato.pdf")
+    assert coverage == PdfCoverage(pages_total=3, empty_pages=[2])
+    assert [doc.metadata["page"] for doc in docs] == [0, 1, 2]
+    assert load_file(str(pdf), "contrato.pdf") == docs
+
+
+async def test_pdf_coverage_all_pages_have_text(store: DocumentStore, tmp_path: Path):
+    pdf = make_pdf(tmp_path / "a.pdf", ["Texto p1", "Texto p2", "Texto p3"])
+    report = await store.add_file_with_report(str(pdf), "contrato.pdf", "t1")
+    assert report.pages_total == 3
+    assert report.empty_pages == []
+    assert report.chunks == 3
+
+
+async def test_pdf_coverage_reports_empty_page_and_keeps_the_rest(store: DocumentStore, tmp_path):
+    """Una hoja sin texto se avisa pero no bloquea: las demás páginas se indexan."""
+    pdf = make_pdf(tmp_path / "a.pdf", ["Texto p1", "", "Texto p3"])
+    report = await store.add_file_with_report(str(pdf), "contrato.pdf", "t1")
+    assert report.pages_total == 3
+    assert report.empty_pages == [2]
+    assert report.chunks == 2
+    found = await store.search("texto", k=6, thread_id="t1")
+    assert found and {r.metadata["page"] for r in found} <= {1, 3}
+    # `add_file` mantiene el contrato anterior: solo la cantidad de chunks.
+    assert await store.add_file(str(pdf), "contrato.pdf", "t1") == 2
+
+
+async def test_pdf_coverage_reports_several_empty_pages(store: DocumentStore, tmp_path):
+    pages = [f"Texto p{n}" for n in range(1, 11)]
+    pages[3] = ""
+    pages[6] = ""
+    pdf = make_pdf(tmp_path / "a.pdf", pages)
+    report = await store.add_file_with_report(str(pdf), "anexo.pdf")
+    assert report.pages_total == 10
+    assert report.empty_pages == [4, 7]
+    assert report.chunks == 8
+
+
+async def test_pdf_without_any_text_is_still_rejected(store: DocumentStore, tmp_path):
+    pdf = make_pdf(tmp_path / "vacio.pdf", ["", "", ""])
+    with pytest.raises(ValueError, match="No se pudo extraer texto"):
+        await store.add_file_with_report(str(pdf), "vacio.pdf")
+
+
+async def test_docx_has_no_page_coverage(store: DocumentStore, tmp_path):
+    docx = make_docx(tmp_path / "b.docx", "Texto del docx")
+    report = await store.add_file_with_report(str(docx), "informe.docx")
+    assert report.pages_total is None
+    assert report.empty_pages == []
+    assert report.chunks >= 1
 
 
 async def test_rejects_excess_chunks_without_replacing_existing(store, tmp_path, monkeypatch):

@@ -15,6 +15,7 @@
   --accent: light-dark(oklch(50% 0.2 265), oklch(74% 0.13 265));
   --destructive: light-dark(oklch(52% 0.2 27), oklch(72% 0.17 27));
   --destructive-foreground: light-dark(oklch(98% 0 0), oklch(20% 0.05 27));
+  --warning: light-dark(oklch(55% 0.13 70), oklch(80% 0.13 80));
   --ring: light-dark(oklch(55% 0.16 265), oklch(74% 0.13 265));
   --brand-gradient: linear-gradient(
     100deg,
@@ -39,6 +40,7 @@
   --color-accent: var(--accent);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-warning: var(--warning);
   --color-ring: var(--ring);
 }
 
@@ -236,6 +238,26 @@ dialog::backdrop {
 .markdown th {
   background: var(--muted);
   font-weight: 600;
+}
+
+/* Chip de una cita del turno: abre el panel con el fragmento que devolvió la búsqueda. */
+.markdown .citation-chip {
+  display: inline;
+  margin: 0 1px;
+  padding: 0 0.35em;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--muted);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.92em;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+}
+.markdown .citation-chip:hover {
+  border-color: var(--accent);
+  background: var(--surface);
 }
 
 /* Anillo de contexto: <progress> nativo dibujado con conic-gradient (guía progress-ring). */

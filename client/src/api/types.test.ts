@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isCitation,
   isDocumentList,
   isThreadMessages,
   isThreadPage,
@@ -9,6 +10,30 @@ import {
 } from './types'
 
 const usage = { tokens: 10, searches: 1, tool_calls: 2, cost_usd: 0.5 }
+const CITATION = {
+  id: 'c1',
+  source: 'informe.pdf',
+  doc_version: 'v1',
+  page: 3,
+  chunk_index: 0,
+  excerpt: 'Texto del fragmento',
+}
+
+describe('done con citas', () => {
+  it('acepta las citas del turno y rechaza una mal formada', () => {
+    const base = {
+      thread_id: 't',
+      usage: { tokens: 1, searches: 0, tool_calls: 0, cost_usd: 0 },
+      truncated: false,
+    }
+    expect(parseSseEvent('done', { ...base, citations: [CITATION] })).toMatchObject({
+      citations: [CITATION],
+    })
+    expect(parseSseEvent('done', { ...base, citations: [{ source: 'a.pdf' }] })).toBeNull()
+    // Un servidor sin citas sigue siendo válido: el turno no tiene evidencia para abrir.
+    expect(parseSseEvent('done', base)).toMatchObject({ citations: [] })
+  })
+})
 
 describe('done con context', () => {
   it('acepta un context válido y rechaza uno mal formado', () => {
@@ -48,6 +73,7 @@ describe('parseSseEvent', () => {
       truncated: true,
       unsourced: false,
       context: null,
+      citations: [],
     })
     expect(parseSseEvent('error', { message: 'x' })).toEqual({ type: 'error', message: 'x' })
   })
@@ -78,13 +104,43 @@ describe('guards de respuestas JSON', () => {
 
   it('isThreadMessages', () => {
     expect(isThreadMessages([{ role: 'ai', content: 'x' }])).toBe(true)
+    expect(isThreadMessages([{ role: 'ai', content: 'x', citations: [CITATION] }])).toBe(true)
+    expect(isThreadMessages([{ role: 'ai', content: 'x', citations: [{ id: 'c1' }] }])).toBe(false)
     expect(isThreadMessages([{ role: 'tool', content: 'x' }])).toBe(false)
   })
 
   it('isDocumentList e isUploadResult', () => {
     expect(isDocumentList({ sources: ['a.pdf'] })).toBe(true)
+    expect(isDocumentList({ sources: ['a.pdf'], versions: { 'a.pdf': 'v1' } })).toBe(true)
+    expect(isDocumentList({ sources: ['a.pdf'], versions: { 'a.pdf': 1 } })).toBe(false)
     expect(isDocumentList({ sources: [1] })).toBe(false)
     expect(isUploadResult({ files: [{ name: 'a', chunks: 2 }], rejected: [] })).toBe(true)
     expect(isUploadResult({ files: [], rejected: [{ name: 'a' }] })).toBe(false)
+  })
+
+  it('isUploadResult acepta la cobertura de páginas opcional', () => {
+    const partial = {
+      name: 'contrato.pdf',
+      chunks: 8,
+      pages_total: 10,
+      empty_pages: [4, 7],
+      warning: 'Se extrajo texto de 8 de 10 páginas. Sin texto extraíble en las páginas 4 y 7.',
+    }
+    const docx = { name: 'informe.docx', chunks: 2, pages_total: null, empty_pages: [], warning: null }
+    expect(isUploadResult({ files: [partial, docx], rejected: [] })).toBe(true)
+    // Un servidor anterior manda los campos nuevos ausentes: sigue siendo válido.
+    expect(isUploadResult({ files: [{ name: 'a.pdf', chunks: 2 }], rejected: [] })).toBe(true)
+    expect(isUploadResult({ files: [{ ...partial, pages_total: '10' }], rejected: [] })).toBe(false)
+    expect(isUploadResult({ files: [{ ...partial, empty_pages: ['4'] }], rejected: [] })).toBe(false)
+    expect(isUploadResult({ files: [{ ...partial, empty_pages: 4 }], rejected: [] })).toBe(false)
+    expect(isUploadResult({ files: [{ ...partial, warning: 7 }], rejected: [] })).toBe(false)
+  })
+
+  it('isCitation', () => {
+    expect(isCitation(CITATION)).toBe(true)
+    // DOCX: sin página ni índice.
+    expect(isCitation({ ...CITATION, page: null, doc_version: null, chunk_index: null })).toBe(true)
+    expect(isCitation({ ...CITATION, id: 1 })).toBe(false)
+    expect(isCitation({ ...CITATION, excerpt: null })).toBe(false)
   })
 })

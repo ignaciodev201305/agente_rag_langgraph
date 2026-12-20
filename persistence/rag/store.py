@@ -13,6 +13,7 @@ import threading
 import time
 import uuid
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 import openai
 from langchain_chroma import Chroma
@@ -20,7 +21,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from persistence.rag.chunker import split_documents
-from persistence.rag.loader import load_file
+from persistence.rag.loader import load_file_with_coverage
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,17 @@ LEGACY_VERSION = "0" * 16
 
 class IndexingError(RuntimeError):
     """Falló la escritura o activación de una versión; la versión previa no se tocó."""
+
+
+@dataclass
+class IndexResult:
+    """Lo que dejó una indexación: chunks escritos y cobertura de páginas (solo PDF)."""
+
+    chunks: int
+    # None en los DOCX, que no tienen páginas.
+    pages_total: int | None = None
+    # Páginas del PDF sin texto extraíble, 1-based.
+    empty_pages: list[int] = field(default_factory=list)
 
 
 def new_version() -> str:
@@ -203,9 +215,10 @@ class DocumentStore:
         except Exception:
             logger.warning("Quedaron %d chunks de una versión fallida", len(ids), exc_info=True)
 
-    def _add_file(self, path: str, original_name: str, thread_id: str | None) -> int:
+    def _add_file(self, path: str, original_name: str, thread_id: str | None) -> IndexResult:
         source = _clean_source(original_name)
-        chunks = split_documents(load_file(path, source), source)
+        documents, coverage = load_file_with_coverage(path, source)
+        chunks = split_documents(documents, source)
         if not chunks:
             raise ValueError(f"No se pudo extraer texto de '{source}'.")
         if len(chunks) > MAX_CHUNKS:
@@ -247,7 +260,11 @@ class DocumentStore:
                     logger.warning(
                         "No se pudieron borrar los chunks anteriores de '%s'", source, exc_info=True
                     )
-        return len(chunks)
+        return IndexResult(
+            chunks=len(chunks),
+            pages_total=coverage.pages_total if coverage is not None else None,
+            empty_pages=list(coverage.empty_pages) if coverage is not None else [],
+        )
 
     def _list_sources(self, thread_id: str | None) -> list[str]:
         found = self._db().get(where=_where(thread_id), include=["metadatas"])
@@ -302,17 +319,32 @@ class DocumentStore:
             query, k=k, filter=search_filter
         )
 
-    async def add_file(self, path: str, original_name: str, thread_id: str | None = None) -> int:
-        """Indexa un archivo en la conversación y devuelve los chunks agregados.
+    async def add_file_with_report(
+        self, path: str, original_name: str, thread_id: str | None = None
+    ) -> IndexResult:
+        """Indexa un archivo y devuelve los chunks y la cobertura de páginas del PDF.
 
         Re-subir un archivo con el mismo nombre en la misma conversación reemplaza el
         anterior. Si falla la indexación, la versión anterior queda intacta.
         """
         return await asyncio.to_thread(self._add_file, path, original_name, thread_id)
 
+    async def add_file(self, path: str, original_name: str, thread_id: str | None = None) -> int:
+        """Indexa un archivo en la conversación y devuelve los chunks agregados."""
+        report = await self.add_file_with_report(path, original_name, thread_id)
+        return report.chunks
+
     async def list_sources(self, thread_id: str | None = None) -> list[str]:
         """Lista los nombres de archivo indexados en la conversación."""
         return await asyncio.to_thread(self._list_sources, thread_id)
+
+    async def active_versions(self, thread_id: str | None = None) -> dict[str, str | None]:
+        """Versión activa de cada archivo de la conversación (`doc_version` o None).
+
+        El cliente la compara con la `doc_version` de una cita para avisar que el archivo
+        cambió o ya no está en el hilo.
+        """
+        return await asyncio.to_thread(self._active_versions, thread_id, None)
 
     async def delete_source(self, source: str, thread_id: str | None = None) -> int:
         """Borra los chunks de un source de la conversación y devuelve cuántos borró."""

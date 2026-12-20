@@ -48,6 +48,10 @@ def _pdf(tmp_path: Path, name: str = "a.pdf", text: str = "El cielo es azul") ->
     return make_pdf(tmp_path / f"src_{name}", [text]).read_bytes()
 
 
+def _pdf_pages(tmp_path: Path, pages: list[str], name: str = "a.pdf") -> bytes:
+    return make_pdf(tmp_path / f"src_{name}", pages).read_bytes()
+
+
 def _docx(tmp_path: Path, name: str = "b.docx") -> bytes:
     return make_docx(tmp_path / f"src_{name}", "Texto del documento").read_bytes()
 
@@ -73,7 +77,74 @@ def test_upload_two_valid_files_returns_both(tmp_path):
         assert all(f["chunks"] >= 1 for f in body["files"])
         assert body["rejected"] == []
         listed = client.get(DOCS, headers=HEADERS).json()
-        assert listed == {"sources": ["a.pdf", "b.docx"]}
+        assert listed["sources"] == ["a.pdf", "b.docx"]
+
+
+def test_upload_reports_pages_without_text(tmp_path):
+    """Un PDF con una hoja vacía se indexa igual y avisa qué página quedó sin texto."""
+    import asyncio
+
+    pages = ["Texto p1", "", "Texto p3"]
+    with make_client(tmp_path) as client:
+        resp = _upload(client, [("contrato.pdf", _pdf_pages(tmp_path, pages, "contrato.pdf"))])
+        body = resp.json()
+        assert resp.status_code == 200
+        assert body["rejected"] == []
+        uploaded = body["files"][0]
+        assert (uploaded["pages_total"], uploaded["empty_pages"], uploaded["chunks"]) == (3, [2], 2)
+        assert "2 de 3" in uploaded["warning"]
+        assert "página 2" in uploaded["warning"]
+        # El aviso no bloquea: el archivo quedó indexado, listado y consultable.
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["contrato.pdf"]
+        found = asyncio.run(client.app.state.store.search("Texto p3", k=6, thread_id=THREAD))
+        # Solo las páginas con texto quedaron en el índice: la 2 no aportó fragmentos.
+        assert {r.metadata["page"] for r in found} == {1, 3}
+
+
+def test_upload_without_empty_pages_has_no_warning(tmp_path):
+    with make_client(tmp_path) as client:
+        body = _upload(
+            client,
+            [
+                ("a.pdf", _pdf_pages(tmp_path, ["Texto p1", "Texto p2", "Texto p3"])),
+                ("b.docx", _docx(tmp_path)),
+            ],
+        ).json()
+    pdf, docx = body["files"]
+    assert (pdf["pages_total"], pdf["empty_pages"], pdf["warning"]) == (3, [], None)
+    # Los DOCX no tienen páginas: no devuelven cobertura.
+    assert (docx["pages_total"], docx["empty_pages"], docx["warning"]) == (None, [], None)
+
+
+def test_coverage_warning_signals_only_partial_extraction():
+    from api.routes_documents import coverage_warning
+
+    assert coverage_warning(3, []) is None
+    assert coverage_warning(None, []) is None
+    assert coverage_warning(3, [2]) == (
+        "Se extrajo texto de 2 de 3 páginas. Sin texto extraíble en la página 2."
+    )
+    assert coverage_warning(10, [4, 7]) == (
+        "Se extrajo texto de 8 de 10 páginas. Sin texto extraíble en las páginas 4 y 7."
+    )
+    # Con muchas páginas vacías se listan las primeras y se resume el resto.
+    assert coverage_warning(20, list(range(1, 13))) == (
+        "Se extrajo texto de 8 de 20 páginas. "
+        "Sin texto extraíble en las páginas 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 y 2 más."
+    )
+
+
+def test_listed_documents_carry_their_active_version(tmp_path):
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path))])
+        listed = client.get(DOCS, headers=HEADERS).json()
+        # El cliente compara esta versión con la `doc_version` de cada cita para avisar si
+        # el archivo se reemplazó (o se quitó del hilo).
+        assert set(listed["versions"]) == {"a.pdf"}
+        first = listed["versions"]["a.pdf"]
+        assert first
+        _upload(client, [("a.pdf", _pdf(tmp_path, text="Otra version del archivo"))])
+        assert client.get(DOCS, headers=HEADERS).json()["versions"]["a.pdf"] != first
 
 
 def test_rejects_bad_extension_and_fake_signature(tmp_path):
@@ -99,7 +170,7 @@ def test_rejects_file_over_limit_without_indexing(tmp_path):
         assert [f["name"] for f in body["files"]] == ["ok.pdf"]
         assert body["rejected"][0]["name"] == "grande.pdf"
         assert "1 MB" in body["rejected"][0]["reason"]
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["ok.pdf"]}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["ok.pdf"]
 
 
 def test_rejects_docx_with_excessive_expansion(tmp_path, monkeypatch):
@@ -113,7 +184,7 @@ def test_rejects_docx_with_excessive_expansion(tmp_path, monkeypatch):
         body = _upload(client, [("grande.docx", data.getvalue())]).json()
         assert body["files"] == []
         assert body["rejected"][0]["name"] == "grande.docx"
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == []
 
 
 def test_path_traversal_name_is_sanitized(tmp_path):
@@ -166,7 +237,7 @@ def test_delete_and_404(tmp_path):
         _upload(client, [("a.pdf", _pdf(tmp_path))])
         resp = client.delete(f"{DOCS}/a.pdf", headers=HEADERS)
         assert resp.status_code == 200 and resp.json()["chunks_deleted"] >= 1
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == []
         assert client.delete(f"{DOCS}/a.pdf", headers=HEADERS).status_code == 404
         # ".." lo normaliza el cliente HTTP: nunca llega a borrar nada.
         assert client.delete(f"{DOCS}/..", headers=HEADERS).status_code in (400, 404, 405)
@@ -202,11 +273,11 @@ def test_documents_are_scoped_to_their_thread(tmp_path):
     other = f"/api/threads/{uuid.uuid4()}/documents"
     with make_client(tmp_path) as client:
         _upload(client, [("a.pdf", _pdf(tmp_path))])
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
-        assert client.get(other, headers=HEADERS).json() == {"sources": []}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["a.pdf"]
+        assert client.get(other, headers=HEADERS).json()["sources"] == []
         # Borrar desde otra conversación no toca el archivo de esta.
         assert client.delete(f"{other}/a.pdf", headers=HEADERS).status_code == 404
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["a.pdf"]
 
 
 def test_invalid_thread_id_is_422(tmp_path):
@@ -227,7 +298,7 @@ def test_embeddings_rate_limit_has_its_own_reason(tmp_path):
         )
 
     with make_client(tmp_path) as client:
-        client.app.state.store.add_file = rate_limited
+        client.app.state.store.add_file_with_report = rate_limited
         body = _upload(client, [("a.pdf", _pdf(tmp_path))]).json()
     assert body["files"] == []
     assert body["rejected"] == [{"name": "a.pdf", "reason": RATE_LIMIT_ERROR}]
@@ -239,7 +310,7 @@ def test_cross_site_post_is_rejected_before_indexing(tmp_path):
     with make_client(tmp_path) as client:
         resp = client.post(DOCS, files=[("files", ("a.pdf", _pdf(tmp_path)))], headers=cross_site)
         assert resp.status_code == 403
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": []}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == []
         # Lo mismo sin Sec-Fetch-Site (navegadores viejos): manda el Origin.
         no_site = {**HEADERS, "Origin": "https://malicioso.example"}
         assert client.delete(f"{DOCS}/a.pdf", headers=no_site).status_code == 403
@@ -286,7 +357,7 @@ def test_failed_replace_keeps_previous_version_and_preserves_rate_limit(tmp_path
             ).json()
         assert body["files"] == []
         assert body["rejected"] == [{"name": "a.pdf", "reason": RATE_LIMIT_ERROR}]
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["a.pdf"]
         found = asyncio.run(client.app.state.store.search("plazo", k=6, thread_id=THREAD))
         assert found and all("45 dias" in r.page_content for r in found)
 
@@ -306,4 +377,4 @@ def test_indexing_error_reports_previous_version_kept(tmp_path):
             client.app.state.store._add_file = real_add
         assert body["files"] == []
         assert "versión anterior" in body["rejected"][0]["reason"]
-        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+        assert client.get(DOCS, headers=HEADERS).json()["sources"] == ["a.pdf"]

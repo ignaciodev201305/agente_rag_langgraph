@@ -5,7 +5,7 @@ Cómo trabajar:
 - Si la herramienta responde "Presupuesto agotado", no insistas: devolvé lo que ya tengas.
 
 Qué devolver:
-- Una lista breve de hallazgos, cada uno con el nombre del archivo y la página, por ejemplo (informe.pdf, p. 3).
+- Una lista breve de hallazgos, cada uno con el nombre del archivo y la página, por ejemplo (informe.pdf, p. 3); si es DOCX, sin página: (contrato.docx).
 - Si no encontrás nada relevante, decilo claramente en vez de rellenar.
 - Sin introducciones ni relleno.
 

@@ -7,7 +7,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.documents import Document
 
 from harness.context import AgentContext
-from harness.tools import UNTRUSTED_NOTE, build_tools
+from harness.tools import UNTRUSTED_NOTE, build_tools, take_citations
 
 
 def make_runtime(events: list | None = None, context: AgentContext | None = None) -> ToolRuntime:
@@ -33,11 +33,12 @@ async def test_buscar_documentos_formats_and_emits():
     )
     docs_tool, _ = build_tools(store, AsyncMock())
     events: list = []
-    out = await docs_tool.coroutine("consulta", make_runtime(events))
+    context = AgentContext(collection="mi_col", thread_id="t-1")
+    out = await docs_tool.coroutine("consulta", make_runtime(events, context))
     assert out == (
         f"{UNTRUSTED_NOTE}\n\n"
-        '<documento fuente="a.pdf" pagina="3">\nHola\n</documento>\n\n'
-        '<documento fuente="b.docx">\nChau\n</documento>'
+        '<documento id="c1" fuente="a.pdf" pagina="3">\nHola\n</documento>\n\n'
+        '<documento id="c2" fuente="b.docx">\nChau\n</documento>'
     )
     store.search.assert_awaited_once_with(
         "consulta", k=6, collection="mi_col", thread_id="t-1", sources=None
@@ -46,6 +47,67 @@ async def test_buscar_documentos_formats_and_emits():
         {"tool": "buscar_documentos", "status": "start"},
         {"tool": "buscar_documentos", "status": "end"},
     ]
+    # Cada pasaje devuelto queda registrado como cita del turno, con fuente, página y texto.
+    assert [(c.id, c.source, c.page, c.excerpt) for c in context.citations] == [
+        ("c1", "a.pdf", 3, "Hola"),
+        ("c2", "b.docx", None, "Chau"),
+    ]
+
+
+async def test_buscar_documentos_records_version_and_chunk_index():
+    chunk = Document(
+        page_content="El cielo es azul.",
+        metadata={
+            "source": "a.pdf",
+            "page": 2,
+            "chunk_id": 7,
+            "doc_version": "0000abcd-1234",
+        },
+    )
+    store = SimpleNamespace(search=AsyncMock(return_value=[chunk]))
+    docs_tool, _ = build_tools(store, AsyncMock())
+    context = AgentContext(collection="mi_col", thread_id="t-1")
+    out = await docs_tool.coroutine("cielo", make_runtime(context=context))
+    assert 'id="c1"' in out
+    assert 'version="0000abcd-1234"' in out
+    (citation,) = context.citations
+    assert citation.model_dump() == {
+        "id": "c1",
+        "source": "a.pdf",
+        "doc_version": "0000abcd-1234",
+        "page": 2,
+        "chunk_index": 7,
+        "excerpt": "El cielo es azul.",
+    }
+
+
+async def test_buscar_documentos_dedupes_the_same_passage():
+    chunk = Document(
+        page_content="El cielo es azul.",
+        metadata={"source": "a.pdf", "page": 2, "doc_version": "v1"},
+    )
+    store = SimpleNamespace(search=AsyncMock(return_value=[chunk]))
+    docs_tool, _ = build_tools(store, AsyncMock())
+    context = AgentContext(collection="mi_col", thread_id="t-1")
+    first = await docs_tool.coroutine("cielo", make_runtime(context=context))
+    second = await docs_tool.coroutine("cielo otra vez", make_runtime(context=context))
+    # Dos búsquedas del mismo fragmento son una sola cita, con el mismo id en ambos turnos.
+    assert len(context.citations) == 1
+    assert 'id="c1"' in first and 'id="c1"' in second
+
+
+async def test_citation_excerpt_is_capped_and_collector_can_be_taken():
+    from schemas import MAX_EXCERPT_CHARS
+
+    chunk = Document(page_content="x" * (MAX_EXCERPT_CHARS + 500), metadata={"source": "a.pdf"})
+    store = SimpleNamespace(search=AsyncMock(return_value=[chunk]))
+    docs_tool, _ = build_tools(store, AsyncMock())
+    context = AgentContext(collection="mi_col", thread_id="t-1")
+    await docs_tool.coroutine("x", make_runtime(context=context))
+    assert len(context.citations[0].excerpt) == MAX_EXCERPT_CHARS
+    # El grafo se lleva las citas del turno y deja el colector vacío para el siguiente.
+    assert [citation.id for citation in take_citations(context)] == ["c1"]
+    assert context.citations == []
 
 
 async def test_buscar_documentos_passes_selected_sources():

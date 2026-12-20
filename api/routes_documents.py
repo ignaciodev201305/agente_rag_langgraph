@@ -28,6 +28,28 @@ PROCESS_ERROR = "No se pudo procesar el archivo (vacío, dañado o sin texto)."
 RATE_LIMIT_ERROR = "El servicio de embeddings está saturado. Probá de nuevo en unos segundos."
 PROVIDER_ERROR = "Falló el servicio de embeddings. Probá de nuevo más tarde."
 INDEXING_ERROR = "No se pudo guardar el documento indexado. Se mantuvo la versión anterior."
+# Cuántas páginas vacías se enumeran antes de resumir el resto como "y N más".
+MAX_LISTED_EMPTY_PAGES = 10
+
+
+def _page_numbers(pages: list[int]) -> str:
+    """Lista legible y acotada: `4 y 7`, o `1, 2, … y 7 más` con muchas páginas."""
+    listed = [str(page) for page in pages[:MAX_LISTED_EMPTY_PAGES]]
+    remaining = len(pages) - len(listed)
+    if remaining:
+        return f"{', '.join(listed)} y {remaining} más"
+    return f"{', '.join(listed[:-1])} y {listed[-1]}" if len(listed) > 1 else listed[0]
+
+
+def coverage_warning(pages_total: int | None, empty_pages: list[int]) -> str | None:
+    """Aviso para el usuario cuando un PDF tuvo páginas sin texto extraíble."""
+    if not pages_total or not empty_pages:
+        return None
+    noun = "la página" if len(empty_pages) == 1 else "las páginas"
+    return (
+        f"Se extrajo texto de {pages_total - len(empty_pages)} de {pages_total} páginas. "
+        f"Sin texto extraíble en {noun} {_page_numbers(empty_pages)}."
+    )
 
 
 def _clean_name(filename: str | None) -> str:
@@ -84,7 +106,7 @@ async def upload_documents(
                 rejected.append(RejectedFile(name=name, reason=reason))
                 continue
             try:
-                chunks = await state.store.add_file(str(tmp), name, thread)
+                indexed = await state.store.add_file_with_report(str(tmp), name, thread)
             except openai.RateLimitError:
                 # El archivo está bien: el proveedor de embeddings cortó por cuota.
                 logger.warning("Embeddings con rate limit al indexar un archivo subido")
@@ -102,7 +124,15 @@ async def upload_documents(
                 logger.exception("No se pudo indexar un archivo subido")
                 rejected.append(RejectedFile(name=name, reason=PROCESS_ERROR))
                 continue
-            done.append(UploadedFile(name=name, chunks=chunks))
+            done.append(
+                UploadedFile(
+                    name=name,
+                    chunks=indexed.chunks,
+                    pages_total=indexed.pages_total,
+                    empty_pages=indexed.empty_pages,
+                    warning=coverage_warning(indexed.pages_total, indexed.empty_pages),
+                )
+            )
         finally:
             tmp.unlink(missing_ok=True)
             await upload.close()
@@ -111,8 +141,12 @@ async def upload_documents(
 
 @router.get("/threads/{thread_id}/documents", response_model=DocumentList)
 async def list_documents(thread_id: uuid.UUID, request: Request) -> DocumentList:
-    """Lista los archivos adjuntos a una conversación."""
-    return DocumentList(sources=await request.app.state.store.list_sources(str(thread_id)))
+    """Lista los archivos adjuntos a una conversación y la versión activa de cada uno."""
+    store = request.app.state.store
+    return DocumentList(
+        sources=await store.list_sources(str(thread_id)),
+        versions=await store.active_versions(str(thread_id)),
+    )
 
 
 @router.delete("/threads/{thread_id}/documents/{source}")

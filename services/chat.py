@@ -9,11 +9,11 @@ from typing import Any
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
 from harness.context import AgentContext
-from harness.graph import visible_text
+from harness.graph import CITATIONS_KEY, visible_text
 from integrations.models import ModelSpec
 from persistence.rag.store import DocumentStore
 from persistence.threads import ThreadIndex
-from schemas import ChatRequest, TurnResult, Usage
+from schemas import ChatRequest, Citation, TurnResult, Usage
 
 logger = logging.getLogger(__name__)
 
@@ -93,11 +93,28 @@ def _usage_from(values: dict[str, Any]) -> Usage:
     return Usage(**(values.get("usage") or {}))
 
 
+def message_citations(message: AnyMessage) -> list[Citation]:
+    """Citas guardadas con la respuesta de un turno (vacías si no hubo búsqueda documental).
+
+    Viajan en `additional_kwargs` del AIMessage, así que sobreviven al reload del hilo con la
+    `doc_version` con la que se recuperó cada pasaje.
+    """
+    raw = message.additional_kwargs.get(CITATIONS_KEY)
+    if not isinstance(raw, list) or not raw:
+        return []
+    try:
+        return [Citation.model_validate(item) for item in raw]
+    except (TypeError, ValueError):
+        logger.warning("El mensaje trae citas con un formato inválido; se omiten")
+        return []
+
+
 def turn_result(values: dict[str, Any]) -> TurnResult:
     """Resultado del turno tal como quedó persistido: es la fuente de verdad para el cliente.
 
     `answer` es el texto visible del último AIMessage del estado (sin el informe deep que
     lleva adjunto para el modelo), igual al que devuelve después `GET /api/threads/{id}`.
+    Las `citations` salen de ese mismo mensaje, que las conserva al recargar la conversación.
     """
     last_ai = next(
         (m for m in reversed(values.get("messages", [])) if isinstance(m, AIMessage)), None
@@ -110,6 +127,7 @@ def turn_result(values: dict[str, Any]) -> TurnResult:
         truncated=bool(values.get("truncated")),
         unsourced=bool(values.get("unsourced")),
         context=values.get("context"),
+        citations=message_citations(last_ai) if last_ai is not None else [],
     )
 
 

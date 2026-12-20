@@ -13,7 +13,7 @@ from tavily import AsyncTavilyClient
 
 from harness.context import AgentContext
 from persistence.rag.store import DocumentStore
-from schemas import DocumentModel
+from schemas import MAX_EXCERPT_CHARS, Citation, DocumentModel
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ DOCS_TOP_K = 6
 WEB_DEFAULT_RESULTS = 5
 WEB_MAX_RESULTS = 10
 WEB_TIMEOUT_S = 30
+CITATION_ID_PREFIX = "c"
 
 
 def _emit(runtime: ToolRuntime, tool_name: str, status: str) -> None:
@@ -46,15 +47,82 @@ def _body(text: object) -> str:
     return str(text).replace("</", "<\\/")
 
 
-def _format_chunks(chunks: list) -> str:
-    """Formatea los chunks con fuente y página, delimitados como datos no confiables."""
-    blocks = []
+def _citation_fields(chunk: Any) -> dict[str, Any]:
+    """Campos de cita de un chunk: archivo, versión, página, índice y texto acotado."""
+    metadata = chunk.metadata
+    page = metadata.get("page")
+    chunk_index = metadata.get("chunk_id")
+    version = metadata.get("doc_version")
+    return {
+        "source": str(metadata.get("source", "desconocida")),
+        "doc_version": str(version) if version is not None else None,
+        "page": page if isinstance(page, int) else None,
+        "chunk_index": chunk_index if isinstance(chunk_index, int) else None,
+        "excerpt": str(chunk.page_content)[:MAX_EXCERPT_CHARS],
+    }
+
+
+def _citation_key(
+    source: str, doc_version: str | None, page: int | None, chunk_index: int | None, excerpt: str
+) -> tuple:
+    """Identidad de un pasaje: el mismo chunk recuperado dos veces es la misma cita."""
+    return (source, doc_version, page, chunk_index, excerpt)
+
+
+def _record_citations(context: Any, chunks: list) -> list[str | None]:
+    """Registra los pasajes devueltos en el turno y devuelve el id de cita de cada chunk.
+
+    Deduplica: si el agente busca dos veces el mismo fragmento, ambas apariciones apuntan a
+    la misma cita. Sin colector en el contexto no hay id que devolver.
+    """
+    collected = getattr(context, "citations", None)
+    if not isinstance(collected, list):
+        return [None] * len(chunks)
+    known = {
+        _citation_key(c.source, c.doc_version, c.page, c.chunk_index, c.excerpt): c.id
+        for c in collected
+    }
+    ids: list[str | None] = []
     for chunk in chunks:
+        fields = _citation_fields(chunk)
+        key = _citation_key(
+            fields["source"],
+            fields["doc_version"],
+            fields["page"],
+            fields["chunk_index"],
+            fields["excerpt"],
+        )
+        citation_id = known.get(key)
+        if citation_id is None:
+            citation_id = f"{CITATION_ID_PREFIX}{len(collected) + 1}"
+            collected.append(Citation(id=citation_id, **fields))
+            known[key] = citation_id
+        ids.append(citation_id)
+    return ids
+
+
+def take_citations(context: Any) -> list[Citation]:
+    """Devuelve los pasajes recuperados en el turno y vacía el colector del contexto."""
+    collected = getattr(context, "citations", None)
+    if not isinstance(collected, list):
+        return []
+    citations = list(collected)
+    collected.clear()
+    return citations
+
+
+def _format_chunks(chunks: list, ids: list[str | None]) -> str:
+    """Formatea los chunks con cita, fuente, versión y página, como datos no confiables."""
+    blocks = []
+    for chunk, citation_id in zip(chunks, ids, strict=True):
         meta = chunk.metadata
-        attrs = f'fuente="{_attr(meta.get("source", "desconocida"))}"'
+        attrs = f' id="{_attr(citation_id)}"' if citation_id else ""
+        attrs += f' fuente="{_attr(meta.get("source", "desconocida"))}"'
+        if meta.get("doc_version") is not None:
+            attrs += f' version="{_attr(meta["doc_version"])}"'
         if meta.get("page") is not None:
             attrs += f' pagina="{_attr(meta["page"])}"'
-        blocks.append(f"<documento {attrs}>\n{_body(chunk.page_content)}\n</documento>")
+        blocks.append(f"<documento{attrs}>\n{_body(chunk.page_content)}\n</documento>")
     return "\n\n".join([UNTRUSTED_NOTE, *blocks])
 
 
@@ -69,8 +137,8 @@ def build_tools(store: DocumentStore, tavily: AsyncTavilyClient) -> tuple[BaseTo
         Devuelve fragmentos con su fuente y página para citarlos.
         """
         _emit(runtime, "buscar_documentos", "start")
+        context = runtime.context
         try:
-            context = runtime.context
             collection = context.collection if context is not None else None
             thread_id = context.thread_id if context is not None else None
             # El usuario puede acotar el turno a algunos archivos desde el composer.
@@ -90,7 +158,9 @@ def build_tools(store: DocumentStore, tavily: AsyncTavilyClient) -> tuple[BaseTo
             _emit(runtime, "buscar_documentos", "end")
         if not chunks:
             return "No se encontraron fragmentos relevantes en los documentos."
-        return _format_chunks(chunks)
+        # Cada pasaje devuelto queda registrado con su texto: es la evidencia que el cliente
+        # abre al hacer clic en una cita de la respuesta.
+        return _format_chunks(chunks, _record_citations(context, chunks))
 
     @tool
     async def buscar_web(

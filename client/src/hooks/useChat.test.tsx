@@ -59,6 +59,7 @@ const DONE = {
   truncated: false,
   unsourced: false,
   context: null,
+  citations: [],
 } as const satisfies SseEvent
 
 beforeEach(() => vi.clearAllMocks())

@@ -29,6 +29,7 @@ from services.chat import (
     ModelNotAllowed,
     SourcesNotAvailable,
     log_run,
+    message_citations,
     message_text,
     record_turn,
     turn_result,
@@ -233,9 +234,10 @@ async def get_thread(thread_id: uuid.UUID, request: Request) -> list[ThreadMessa
         if message.additional_kwargs.get("lc_source") == SUMMARY_SOURCE:
             continue
         text = message_text(message)
+        citations = message_citations(message) if message.type == "ai" else []
         if message.type == "ai":
             # El informe deep adjunto es para el modelo; el usuario lo descarga como DOCX.
             text = visible_text(text)
         if text:
-            messages.append(ThreadMessage(role=message.type, content=text))
+            messages.append(ThreadMessage(role=message.type, content=text, citations=citations))
     return messages

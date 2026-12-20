@@ -15,9 +15,9 @@ from harness.agents.budget import RunBudget, use_budget
 from harness.agents.deep import extract_document_model
 from harness.agents.fast import summary_trigger_tokens
 from harness.context import AgentContext
-from harness.tools import extract_report_call
+from harness.tools import extract_report_call, take_citations
 from persistence.docx_export import export_docx
-from schemas import DocumentModel
+from schemas import Citation, DocumentModel
 from settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,10 @@ EXPORT_RETRY_ATTEMPTS = 3
 SEARCH_TOOLS = frozenset({"buscar_documentos", "buscar_web"})
 # Respuestas fast más cortas que esto (saludos, aclaraciones) no se marcan como sin fuentes.
 UNSOURCED_MIN_CHARS = 280
+
+# Las citas del turno viajan en la respuesta final (`additional_kwargs`): el historial rápido
+# descarta los ToolMessage, así que esta es la única copia que sobrevive al reload del hilo.
+CITATIONS_KEY = "citations"
 
 # El informe deep se guarda dentro de la respuesta final, después de esta etiqueta: el modelo
 # lo ve en los turnos siguientes y el cliente muestra solo lo que va antes (`visible_text`).
@@ -81,6 +85,16 @@ def _attach_report(reply: AIMessage, document: DocumentModel) -> AIMessage:
         content=f"{reply.text.strip()}\n\n{_report_block(document)}",
         id=reply.id,
         name=reply.name,
+    )
+
+
+def _with_citations(reply: AIMessage, citations: list[Citation]) -> AIMessage:
+    """Guarda las citas del turno junto a la respuesta, de donde las lee todo el resto."""
+    if not citations:
+        return reply
+    payload = [citation.model_dump() for citation in citations]
+    return reply.model_copy(
+        update={"additional_kwargs": {**reply.additional_kwargs, CITATIONS_KEY: payload}}
     )
 
 
@@ -223,15 +237,20 @@ def build_graph(
         sources = tuple(getattr(runtime.context, "available_sources", ()) or ())
         # El informe se toma de las tool calls antes de descartarlas del historial.
         document = extract_report_call(turn)
+        # Los pasajes recuperados se toman del colector antes de cerrar el turno.
+        citations = take_citations(runtime.context)
         conversation = _conversation_only(messages)
-        if document is not None:
-            turn_ids = {m.id for m in turn if m.id}
-            last = conversation[-1] if conversation else None
-            if isinstance(last, AIMessage) and last.id in turn_ids:
-                conversation[-1] = _attach_report(last, document)
-            else:
-                notice = AIMessage(content=f"Se generó el informe «{document.title}».")
-                conversation.append(_attach_report(notice, document))
+        turn_ids = {m.id for m in turn if m.id}
+        last = conversation[-1] if conversation else None
+        if isinstance(last, AIMessage) and last.id in turn_ids:
+            # Solo la respuesta de este turno lleva el informe y las citas del turno.
+            # `_attach_report` arma un AIMessage nuevo sin `additional_kwargs`, así que
+            # `_with_citations` debe aplicarse después.
+            reply = _attach_report(last, document) if document is not None else last
+            conversation[-1] = _with_citations(reply, citations)
+        elif document is not None:
+            notice = AIMessage(content=f"Se generó el informe «{document.title}».")
+            conversation.append(_with_citations(_attach_report(notice, document), citations))
         return {
             "messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *conversation],
             "document_model": document,
@@ -273,6 +292,8 @@ def build_graph(
 
         messages = last_values["messages"]
         document = extract_document_model(messages)
+        # Igual que en fast: los pasajes recuperados son la evidencia de las citas del turno.
+        citations = take_citations(runtime.context)
         final = _last_ai(messages)
         previous_ids = {m.id for m in state["messages"] if m.id}
         # Un AIMessage que ya estaba en el estado es de un turno anterior, no una respuesta nueva.
@@ -293,6 +314,8 @@ def build_graph(
             reply = AIMessage(content=_summary_text(budget, document), name="deep_agent")
         if document is not None:
             reply = _attach_report(reply, document)
+        # Después del informe: `_attach_report` arma un mensaje nuevo sin `additional_kwargs`.
+        reply = _with_citations(reply, citations)
         return {
             "messages": [reply],
             "document_model": document,

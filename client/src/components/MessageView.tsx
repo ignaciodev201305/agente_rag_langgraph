@@ -1,6 +1,7 @@
 // Un mensaje del chat: burbuja con texto plano del usuario o markdown saneado del modelo.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { generatedDocumentUrl } from '@/api/client'
+import { CitationDrawer } from '@/components/CitationDrawer'
 import { CheckIcon, CopyIcon, DownloadIcon, FileIcon, SparkleIcon } from '@/components/icons'
 import { Markdown } from '@/components/Markdown'
 import { Button } from '@/components/ui/button'
@@ -41,7 +42,40 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export function MessageView({ message }: { message: ChatMessage }) {
+interface MessageViewProps {
+  message: ChatMessage
+  /** Archivos del hilo y su versión activa: sirven para avisar de una cita desactualizada. */
+  sources?: string[]
+  versions?: Record<string, string | null>
+  /** false mientras no se sabe qué archivos tiene el hilo: el panel no avisa de versiones. */
+  docsKnown?: boolean
+}
+
+export function MessageView({
+  message,
+  sources = [],
+  versions = {},
+  docsKnown = true,
+}: MessageViewProps) {
+  const [openCitation, setOpenCitation] = useState<number | null>(null)
+  // Chip que abrió el panel: al cerrarlo, el foco vuelve ahí.
+  const triggerRef = useRef<HTMLElement | null>(null)
+  // Referencia estable (la del mensaje): el markdown no se vuelve a resaltar en cada render.
+  const citations = message.citations
+
+  function openCitationAt(citationId: string, trigger: HTMLElement) {
+    const index = citations?.findIndex((citation) => citation.id === citationId) ?? -1
+    if (index === -1) return
+    triggerRef.current = trigger
+    setOpenCitation(index)
+  }
+
+  function closeCitation() {
+    setOpenCitation(null)
+    triggerRef.current?.focus()
+    triggerRef.current = null
+  }
+
   if (message.role === 'human') {
     return (
       <li className="flex flex-col items-end gap-1">
@@ -66,7 +100,11 @@ export function MessageView({ message }: { message: ChatMessage }) {
       <AgentAvatar />
       <div className="min-w-0 flex-1 pt-1">
         <span className="sr-only">Agente: </span>
-        <Markdown text={message.content} />
+        <Markdown
+          text={message.content}
+          citations={citations}
+          onCitationClick={openCitationAt}
+        />
         {message.incomplete && (
           <p className="mt-3 text-sm text-muted-foreground">La respuesta quedó incompleta.</p>
         )}
@@ -104,6 +142,17 @@ export function MessageView({ message }: { message: ChatMessage }) {
             </span>
           )}
         </div>
+        {openCitation !== null && citations && (
+          <CitationDrawer
+            citations={citations}
+            index={openCitation}
+            onNavigate={setOpenCitation}
+            onClose={closeCitation}
+            sources={sources}
+            versions={versions}
+            known={docsKnown}
+          />
+        )}
       </div>
     </li>
   )

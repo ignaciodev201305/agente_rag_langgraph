@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Mode } from '@/api/types'
 import { Composer } from '@/components/Composer'
-import { ArrowDownIcon } from '@/components/icons'
+import { ArrowDownIcon, CloseIcon } from '@/components/icons'
 import { Markdown } from '@/components/Markdown'
 import { AgentAvatar, MessageView } from '@/components/MessageView'
 import { ProgressPanel } from '@/components/ProgressPanel'
@@ -89,7 +89,13 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
         ) : (
           <ul className="mx-auto flex max-w-3xl flex-col gap-8 px-4 pt-6 pb-10">
             {state.messages.map((m) => (
-              <MessageView key={m.id} message={m} />
+              <MessageView
+                key={m.id}
+                message={m}
+                sources={docs.sources}
+                versions={docs.versions}
+                docsKnown={docs.known}
+              />
             ))}
             {streaming && (
               <li className="flex gap-3">
@@ -145,6 +151,28 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
               <li key={e}>{e}</li>
             ))}
           </ul>
+        )}
+        {/* Aviso informativo (PDF con páginas sin texto): no bloquea el envío. */}
+        {docs.warnings.length > 0 && (
+          <div
+            role="status"
+            className="mb-2 flex items-start gap-2 rounded-2xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-sm text-warning"
+          >
+            <ul className="min-w-0 flex-1 space-y-1">
+              {docs.warnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              aria-label="Descartar aviso"
+              title="Descartar aviso"
+              onClick={docs.dismissWarnings}
+              className="-mt-0.5 shrink-0 rounded-full p-1 opacity-70 transition-opacity hover:opacity-100"
+            >
+              <CloseIcon className="size-4" />
+            </button>
+          </div>
         )}
         {/* Una sola región polite: anuncia la respuesta terminada, no cada token. */}
         <div aria-live="polite" className="sr-only">

@@ -12,8 +12,17 @@ const DONE = {
   truncated: false,
   unsourced: false,
   context: null,
+  citations: [],
 } as const satisfies SseEvent
 const CTX = { tokens: 8400, summary_at: 170000, window: 200000, model: 'm' }
+const CITATION = {
+  id: 'c1',
+  source: 'informe.pdf',
+  doc_version: 'v1',
+  page: 3,
+  chunk_index: 0,
+  excerpt: 'El plazo de entrega es de 30 días.',
+}
 
 function run(actions: ChatAction[], from: ChatState = initialChatState): ChatState {
   return actions.reduce(chatReducer, from)
@@ -125,6 +134,37 @@ describe('chatReducer', () => {
     expect(s.threadId).toBe('t9')
     expect(s.messages).toHaveLength(2)
     expect(run([{ type: 'reset' }], s)).toEqual(initialChatState)
+  })
+
+  it('done guarda las citas del turno en la respuesta', () => {
+    const s = run([
+      { type: 'submit', query: 'hola' },
+      ev({ ...DONE, answer: 'Ofrece 30 días (informe.pdf, p. 3).', citations: [CITATION] }),
+    ])
+    expect(s.messages[1]).toMatchObject({ citations: [CITATION] })
+    // Un turno sin búsqueda documental deja la lista vacía, no la clave con basura.
+    const plain = run([
+      { type: 'submit', query: 'hola' },
+      ev({ ...DONE, answer: 'Hola.' }),
+    ])
+    expect(plain.messages[1].citations).toEqual([])
+  })
+
+  it('load conserva las citas guardadas con cada respuesta', () => {
+    const s = run([
+      {
+        type: 'load',
+        threadId: 't9',
+        messages: [
+          { role: 'human', content: 'q' },
+          { role: 'ai', content: 'a', citations: [CITATION] },
+          // Un historial anterior a las citas llega sin la clave: no rompe y queda vacío.
+          { role: 'ai', content: 'b' },
+        ],
+      },
+    ])
+    expect(s.messages[1].citations).toEqual([CITATION])
+    expect(s.messages[2].citations).toEqual([])
   })
 
   it('assign da id a una conversación nueva y no pisa uno existente', () => {

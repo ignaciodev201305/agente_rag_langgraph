@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from langchain_core.documents import Document
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -16,6 +17,7 @@ from harness.graph import REPORT_OPEN, build_graph, visible_text
 from harness.tools import build_tools
 from integrations.models import ModelSpec
 from persistence.rag.store import DocumentStore
+from services.chat import turn_result
 from settings import Settings
 from tests.fakes import make_model, text_message, tool_call_message
 from tests.test_deep_agent import DOC, SPECS, _fake, _task, _writer_output
@@ -30,24 +32,40 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
     return Settings(docx_dir=tmp_path / "docx", **overrides)
 
 
-def _tools(tmp_path: Path):
+def _chunk(text: str = "El cielo es azul.", version: str = "v1") -> Document:
+    """Chunk indexado como los deja `DocumentStore.add_file` (con versión y página)."""
+    return Document(
+        page_content=text,
+        metadata={
+            "source": "a.pdf",
+            "page": 2,
+            "chunk_id": 0,
+            "doc_version": version,
+            "active": "1",
+        },
+    )
+
+
+def _tools(tmp_path: Path, chunks: list[Document] | None = None):
     store = DocumentStore(DeterministicFakeEmbedding(size=16), str(tmp_path / "chroma"))
+    if chunks:
+        store._db().add_documents(chunks)
     return build_tools(store, _FakeTavily())
 
 
-def _fast(tmp_path: Path, responses: list[AIMessage]):
+def _fast(tmp_path: Path, responses: list[AIMessage], chunks: list[Document] | None = None):
     model = make_model(responses)
     return build_fast_agent(
         model=model,
         fallback_model=model,
         summary_model=model,
-        tools=_tools(tmp_path),
+        tools=_tools(tmp_path, chunks),
         checkpointer=False,
         model_specs={"fake/x": ModelSpec("fake/x", "X", True, 1.0, 1.0)},
     )
 
 
-def _deep(tmp_path: Path):
+def _deep(tmp_path: Path, chunks: list[Document] | None = None):
     return build_deep_agent(
         orchestrator_model=_fake(
             "fake/orq",
@@ -65,7 +83,7 @@ def _deep(tmp_path: Path):
             ],
         ),
         writer_model=_fake("fake/red", [_writer_output()]),
-        tools=_tools(tmp_path),
+        tools=_tools(tmp_path, chunks),
         model_specs=SPECS,
         checkpointer=False,
     )
@@ -401,6 +419,62 @@ async def test_fast_without_report_tool_call_does_not_export(tmp_path):
     out = await graph.ainvoke(_input("hola", "fast"), _cfg(), context=AgentContext())
     assert out["document_id"] is None
     assert out["document_model"] is None
+
+
+async def test_fast_turn_cites_the_retrieved_chunk(tmp_path):
+    fast = _fast(
+        tmp_path,
+        [
+            tool_call_message("buscar_documentos", {"consulta": "cielo"}, "d1"),
+            text_message("Es azul (a.pdf, p. 2)."),
+        ],
+        chunks=[_chunk()],
+    )
+    graph, _ = _graph(tmp_path, fast=fast)
+    out = await graph.ainvoke(
+        _input("¿de qué color es el cielo?", "fast"), _cfg(), context=AgentContext(), version="v2"
+    )
+    result = turn_result(out.value)
+    assert [(c.id, c.source, c.page, c.doc_version) for c in result.citations] == [
+        ("c1", "a.pdf", 2, "v1")
+    ]
+    assert result.citations[0].excerpt == "El cielo es azul."
+    assert result.citations[0].chunk_index == 0
+
+
+async def test_turn_without_document_search_has_no_citations(tmp_path):
+    graph, _ = _graph(tmp_path, fast=_fast(tmp_path, [text_message("Hola.")]))
+    out = await graph.ainvoke(_input("hola", "fast"), _cfg(), context=AgentContext())
+    assert turn_result(out).citations == []
+
+
+async def test_citations_do_not_leak_into_the_next_turn(tmp_path):
+    fast = _fast(
+        tmp_path,
+        [
+            tool_call_message("buscar_documentos", {"consulta": "cielo"}, "d1"),
+            text_message("Es azul (a.pdf, p. 2)."),
+            text_message("De nada."),
+        ],
+        chunks=[_chunk()],
+    )
+    graph, _ = _graph(tmp_path, fast=fast)
+    ctx = AgentContext()
+    first = await graph.ainvoke(_input("¿de qué color?", "fast"), _cfg(), context=ctx)
+    second = await graph.ainvoke(_input("gracias", "fast"), _cfg(), context=ctx)
+    assert len(turn_result(first).citations) == 1
+    # El colector se vació al cerrar el turno: el siguiente no hereda citas.
+    assert turn_result(second).citations == []
+
+
+async def test_deep_turn_cites_the_chunks_the_researcher_retrieved(tmp_path):
+    graph, _ = _graph(tmp_path, deep=_deep(tmp_path, chunks=[_chunk()]))
+    out = await graph.ainvoke(
+        _input("informe del cielo", "deep"), _cfg(), context=AgentContext(), version="v2"
+    )
+    result = turn_result(out.value)
+    assert [(c.source, c.page, c.doc_version) for c in result.citations] == [("a.pdf", 2, "v1")]
+    assert "cielo" in result.citations[0].excerpt.lower()
 
 
 async def test_context_tracks_answering_agent_peak(tmp_path):

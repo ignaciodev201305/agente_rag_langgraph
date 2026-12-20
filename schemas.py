@@ -114,6 +114,26 @@ class ContextUsage(BaseModel):
     model: str | None = None
 
 
+MAX_EXCERPT_CHARS = 1500
+
+
+class Citation(BaseModel):
+    """Un pasaje que `buscar_documentos` devolvió en el turno, para abrir su evidencia."""
+
+    id: str = Field(description='Identificador corto del pasaje en el turno (por ejemplo "c1").')
+    source: str = Field(description="Nombre del archivo del que salió el fragmento.")
+    # Versión indexada del archivo: abre la cita tal como se recuperó, aunque el archivo se
+    # haya reemplazado después.
+    doc_version: str | None = None
+    # Solo PDF: los DOCX no tienen páginas.
+    page: int | None = None
+    # Índice del chunk dentro del archivo, si la metadata lo trae.
+    chunk_index: int | None = None
+    excerpt: str = Field(
+        max_length=MAX_EXCERPT_CHARS, description="Texto del fragmento recuperado en el turno."
+    )
+
+
 class TurnResult(BaseModel):
     """Resultado persistido de un turno: lo que el cliente muestra como respuesta final."""
 
@@ -125,6 +145,8 @@ class TurnResult(BaseModel):
     # documentos adjuntos.
     unsourced: bool = False
     context: ContextUsage | None = None
+    # Pasajes devueltos por `buscar_documentos` en este turno; solo esos son citables.
+    citations: list[Citation] = Field(default_factory=list)
 
 
 class ChatResponse(TurnResult):
@@ -155,19 +177,29 @@ class ThreadMessage(BaseModel):
 
     role: Literal["human", "ai"]
     content: str
+    # Citas del turno en que se respondió; vacías en los mensajes del usuario.
+    citations: list[Citation] = Field(default_factory=list)
 
 
 class DocumentList(BaseModel):
-    """Archivos indexados."""
+    """Archivos indexados, con la versión activa de cada uno."""
 
     sources: list[str]
+    # Nombre del archivo -> `doc_version` activa: el cliente detecta una cita de otra versión.
+    versions: dict[str, str | None] = Field(default_factory=dict)
 
 
 class UploadedFile(BaseModel):
-    """Un archivo indexado y la cantidad de chunks que generó."""
+    """Un archivo indexado, sus chunks y la cobertura de páginas cuando es un PDF."""
 
     name: str
     chunks: int
+    # Solo PDF: total de páginas y las que no tenían texto extraíble (números 1-based).
+    # En los DOCX quedan None y [].
+    pages_total: int | None = None
+    empty_pages: list[int] = Field(default_factory=list)
+    # Aviso legible cuando la extracción fue parcial; None si se leyó todo el archivo.
+    warning: str | None = None
 
 
 class RejectedFile(BaseModel):

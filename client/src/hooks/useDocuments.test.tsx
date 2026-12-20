@@ -104,3 +104,90 @@ describe('useDocuments: selección de archivos para la pregunta', () => {
     expect(result.current.scope).toBeUndefined()
   })
 })
+
+const CONTRATO = {
+  name: 'contrato.pdf',
+  chunks: 8,
+  pages_total: 10,
+  empty_pages: [4, 7],
+  warning: 'Se extrajo texto de 8 de 10 páginas. Sin texto extraíble en las páginas 4 y 7.',
+}
+const AVISO = `contrato.pdf: ${CONTRATO.warning}`
+
+describe('useDocuments: avisos de cobertura de páginas', () => {
+  it('un PDF con extracción parcial deja un aviso y no un error', async () => {
+    vi.mocked(listDocuments).mockResolvedValue({ sources: ['contrato.pdf'] })
+    const { result } = await open()
+    vi.mocked(uploadDocuments).mockResolvedValue({ files: [CONTRATO], rejected: [] })
+    vi.mocked(listDocuments).mockResolvedValue({ sources: ['contrato.pdf', 'anexo.pdf'] })
+
+    await act(async () => {
+      await result.current.attach([new File(['x'], 'contrato.pdf')])
+    })
+
+    expect(result.current.errors).toEqual([])
+    expect(result.current.warnings).toEqual([AVISO])
+    // El archivo quedó adjunto: el aviso no impide seguir consultándolo.
+    expect(result.current.sources).toEqual(['contrato.pdf', 'anexo.pdf'])
+    expect(result.current.selectedSources).toEqual(['contrato.pdf', 'anexo.pdf'])
+    expect(result.current.scope).toBeUndefined()
+  })
+
+  it('un archivo sin problemas no deja aviso', async () => {
+    vi.mocked(listDocuments).mockResolvedValue({ sources: ['a.pdf'] })
+    const { result } = await open()
+    vi.mocked(uploadDocuments).mockResolvedValue({
+      files: [{ name: 'a.pdf', chunks: 3, pages_total: 3, empty_pages: [], warning: null }],
+      rejected: [],
+    })
+
+    await act(async () => {
+      await result.current.attach([new File(['x'], 'a.pdf')])
+    })
+
+    expect(result.current.warnings).toEqual([])
+  })
+
+  it('al cambiar de conversación el aviso no se muestra', async () => {
+    vi.mocked(listDocuments).mockImplementation((id) =>
+      Promise.resolve({ sources: id === 't1' ? ['contrato.pdf'] : ['otro.pdf'] }),
+    )
+    const { result, rerender } = renderHook(({ id }) => useDocuments(id, () => id), {
+      initialProps: { id: 't1' },
+    })
+    await waitFor(() => expect(result.current.sources).toEqual(['contrato.pdf']))
+    vi.mocked(uploadDocuments).mockResolvedValue({ files: [CONTRATO], rejected: [] })
+    await act(async () => {
+      await result.current.attach([new File(['x'], 'contrato.pdf')])
+    })
+    expect(result.current.warnings).toEqual([AVISO])
+
+    rerender({ id: 't2' })
+    await waitFor(() => expect(result.current.sources).toEqual(['otro.pdf']))
+    expect(result.current.warnings).toEqual([])
+  })
+
+  it('descartar el aviso y quitar el archivo lo limpian', async () => {
+    vi.mocked(listDocuments).mockResolvedValue({ sources: ['contrato.pdf'] })
+    const { result } = await open()
+    vi.mocked(uploadDocuments).mockResolvedValue({ files: [CONTRATO], rejected: [] })
+    await act(async () => {
+      await result.current.attach([new File(['x'], 'contrato.pdf')])
+    })
+    expect(result.current.warnings).toEqual([AVISO])
+
+    act(() => result.current.dismissWarnings())
+    expect(result.current.warnings).toEqual([])
+
+    await act(async () => {
+      await result.current.attach([new File(['x'], 'contrato.pdf')])
+    })
+    expect(result.current.warnings).toEqual([AVISO])
+
+    vi.mocked(listDocuments).mockResolvedValue({ sources: [] })
+    await act(async () => {
+      await result.current.remove('contrato.pdf')
+    })
+    expect(result.current.warnings).toEqual([])
+  })
+})

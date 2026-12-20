@@ -18,12 +18,32 @@ export interface Usage {
   cost_usd: number
 }
 
+/**
+ * Un pasaje que `buscar_documentos` devolvió en el turno. Es la única evidencia que el
+ * cliente puede abrir: una referencia que no esté acá queda como texto plano.
+ */
+export interface Citation {
+  /** Identificador corto del pasaje en el turno (`c1`, `c2`, ...). */
+  id: string
+  /** Nombre del archivo del que salió el fragmento. */
+  source: string
+  /** Versión indexada del archivo; con ella se detecta un archivo reemplazado. */
+  doc_version: string | null
+  /** Página del PDF; null en los DOCX. */
+  page: number | null
+  /** Índice del chunk dentro del archivo, si la metadata lo trae. */
+  chunk_index: number | null
+  /** Texto del fragmento recuperado, tal como se indexó (siempre se muestra como texto). */
+  excerpt: string
+}
+
 export interface ChatResponse {
   answer: string
   thread_id: string
   document_id: string | null
   usage: Usage
   truncated: boolean
+  citations: Citation[]
 }
 
 export interface ThreadSummary {
@@ -42,14 +62,30 @@ export interface ThreadPage {
 export interface ThreadMessage {
   role: 'human' | 'ai'
   content: string
+  /** Citas del turno en que se respondió; vacías (o ausentes) en los mensajes del usuario. */
+  citations?: Citation[]
 }
 
 export interface DocumentList {
   sources: string[]
+  /** Nombre del archivo -> versión activa; sirve para avisar que una cita quedó vieja. */
+  versions?: Record<string, string | null>
+}
+
+/** Un archivo indexado: chunks escritos y, solo en PDF, qué páginas quedaron sin texto. */
+export interface UploadedFile {
+  name: string
+  chunks: number
+  /** Total de páginas del PDF; null (o ausente) en los DOCX. */
+  pages_total?: number | null
+  /** Páginas 1-based sin texto extraíble. */
+  empty_pages?: number[]
+  /** Aviso legible del backend cuando la extracción fue parcial. */
+  warning?: string | null
 }
 
 export interface UploadResult {
-  files: { name: string; chunks: number }[]
+  files: UploadedFile[]
   rejected: { name: string; reason: string }[]
 }
 
@@ -74,6 +110,8 @@ export type SseEvent =
       /** La respuesta no cita fuentes aunque había documentos adjuntos. */
       unsourced: boolean
       context: ContextUsage | null
+      /** Pasajes recuperados en el turno: solo a esos se los puede enlazar. */
+      citations: Citation[]
     }
   | { type: 'error'; message: string }
 
@@ -115,6 +153,24 @@ export function isUsage(v: unknown): v is Usage {
   )
 }
 
+/** Un pasaje citado: id y nombre siempre; página, versión e índice pueden faltar. */
+export function isCitation(v: unknown): v is Citation {
+  return (
+    isObject(v) &&
+    isString(v.id) &&
+    isString(v.source) &&
+    (v.doc_version === null || v.doc_version === undefined || isString(v.doc_version)) &&
+    (v.page === null || v.page === undefined || isNum(v.page)) &&
+    (v.chunk_index === null || v.chunk_index === undefined || isNum(v.chunk_index)) &&
+    isString(v.excerpt)
+  )
+}
+
+/** Lista de citas de un turno; ausente o null se trata como turno sin búsqueda documental. */
+export function isCitationList(v: unknown): v is Citation[] {
+  return Array.isArray(v) && v.every(isCitation)
+}
+
 export function isTodo(v: unknown): v is Todo {
   return (
     isObject(v) &&
@@ -141,19 +197,46 @@ export function isThreadPage(v: unknown): v is ThreadPage {
 export function isThreadMessages(v: unknown): v is ThreadMessage[] {
   return (
     Array.isArray(v) &&
-    v.every((m) => isObject(m) && (m.role === 'human' || m.role === 'ai') && isString(m.content))
+    v.every(
+      (m) =>
+        isObject(m) &&
+        (m.role === 'human' || m.role === 'ai') &&
+        isString(m.content) &&
+        // Un historial sin citas (o de un servidor anterior) es válido: queda sin evidencia.
+        (m.citations === undefined || m.citations === null || isCitationList(m.citations)),
+    )
   )
 }
 
 export function isDocumentList(v: unknown): v is DocumentList {
-  return isObject(v) && Array.isArray(v.sources) && v.sources.every(isString)
+  return (
+    isObject(v) &&
+    Array.isArray(v.sources) &&
+    v.sources.every(isString) &&
+    (v.versions === undefined ||
+      (isObject(v.versions) &&
+        Object.values(v.versions).every((version) => version === null || isString(version))))
+  )
+}
+
+/** Un archivo subido: la cobertura de páginas y el aviso son opcionales (DOCX o servidor viejo). */
+export function isUploadedFile(v: unknown): v is UploadedFile {
+  return (
+    isObject(v) &&
+    isString(v.name) &&
+    isNum(v.chunks) &&
+    (v.pages_total === null || v.pages_total === undefined || isNum(v.pages_total)) &&
+    (v.empty_pages === undefined ||
+      (Array.isArray(v.empty_pages) && v.empty_pages.every(isNum))) &&
+    (v.warning === null || v.warning === undefined || isString(v.warning))
+  )
 }
 
 export function isUploadResult(v: unknown): v is UploadResult {
   return (
     isObject(v) &&
     Array.isArray(v.files) &&
-    v.files.every((f) => isObject(f) && isString(f.name) && isNum(f.chunks)) &&
+    v.files.every(isUploadedFile) &&
     Array.isArray(v.rejected) &&
     v.rejected.every((f) => isObject(f) && isString(f.name) && isString(f.reason))
   )
@@ -179,6 +262,8 @@ export function parseSseEvent(name: string, data: unknown): SseEvent | null {
       if (data.answer !== undefined && !isString(data.answer)) return null
       if (data.unsourced !== undefined && typeof data.unsourced !== 'boolean') return null
       if (data.context !== undefined && !isContextUsage(data.context)) return null
+      if (data.citations !== undefined && data.citations !== null && !isCitationList(data.citations))
+        return null
       return {
         type: 'done',
         threadId: data.thread_id,
@@ -188,6 +273,7 @@ export function parseSseEvent(name: string, data: unknown): SseEvent | null {
         truncated: data.truncated,
         unsourced: data.unsourced === true,
         context: data.context ?? null,
+        citations: (data.citations as Citation[] | null | undefined) ?? [],
       }
     case 'error':
       return isString(data.message) ? { type: 'error', message: data.message } : null
