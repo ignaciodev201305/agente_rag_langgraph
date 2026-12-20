@@ -32,17 +32,17 @@ export function useChat(onFinished?: () => void) {
   }, [])
 
   const send = useCallback(
-    async (query: string, mode: Mode) => {
+    async (query: string, mode: Mode, sources?: string[]) => {
       cancelInFlight()
       setLoadingThread(false)
       const controller = new AbortController()
       abortRef.current = controller
       const current = () => abortRef.current === controller
-      dispatch({ type: 'submit', query })
+      dispatch({ type: 'submit', query, sources })
       let finished = false
       try {
         const events = await streamChat(
-          { query, mode, thread_id: threadRef.current ?? undefined },
+          { query, mode, thread_id: threadRef.current ?? undefined, sources },
           controller.signal,
         )
         for await (const event of events) {

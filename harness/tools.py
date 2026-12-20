@@ -73,8 +73,14 @@ def build_tools(store: DocumentStore, tavily: AsyncTavilyClient) -> tuple[BaseTo
             context = runtime.context
             collection = context.collection if context is not None else None
             thread_id = context.thread_id if context is not None else None
+            # El usuario puede acotar el turno a algunos archivos desde el composer.
+            sources = context.selected_sources if context is not None else None
             chunks = await store.search(
-                consulta, k=DOCS_TOP_K, collection=collection, thread_id=thread_id
+                consulta,
+                k=DOCS_TOP_K,
+                collection=collection,
+                thread_id=thread_id,
+                sources=sources,
             )
         except Exception as exc:
             # Se informa al modelo en vez de romper el agente; el detalle queda en el log.

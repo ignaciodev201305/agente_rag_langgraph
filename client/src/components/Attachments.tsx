@@ -2,7 +2,7 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ConfirmDeleteDialog } from '@/components/ConfirmDeleteDialog'
-import { CloseIcon, FileIcon, PaperclipIcon, SpinnerIcon } from '@/components/icons'
+import { CheckIcon, CloseIcon, FileIcon, PaperclipIcon, SpinnerIcon } from '@/components/icons'
 import { MAX_FILES, MAX_MB } from '@/lib/files'
 import { cn } from '@/lib/utils'
 
@@ -48,38 +48,103 @@ interface ListProps {
   sources: string[]
   busy: boolean
   onRemove: (source: string) => void
+  /** Archivos en los que se va a buscar; con 2 o más se pueden togglear. */
+  selected: string[]
+  selectable: boolean
+  onToggle: (source: string) => void
+  onSelectAll: () => void
 }
 
-/** Chips de los archivos adjuntos; quitar uno pide confirmación. */
-export function AttachmentList({ sources, busy, onRemove }: ListProps) {
+/** Chips de los archivos adjuntos: elegir en cuáles buscar y quitar (con confirmación). */
+export function AttachmentList({
+  sources,
+  busy,
+  onRemove,
+  selected,
+  selectable,
+  onToggle,
+  onSelectAll,
+}: ListProps) {
   const [pending, setPending] = useState<string | null>(null)
   if (sources.length === 0 && !busy) return null
+  const allSelected = sources.every((s) => selected.includes(s))
   return (
     <>
       <ul aria-label="Archivos adjuntos" className="mb-2 flex flex-wrap gap-2 px-1">
-        {sources.map((s) => (
-          <li
-            key={s}
-            className="flex max-w-60 items-center gap-2 rounded-xl border border-border bg-background py-1.5 pr-1 pl-2 text-sm"
-          >
-            <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent/15 text-accent">
-              <FileIcon />
-            </span>
-            <span className="min-w-0 flex-1 truncate" title={s}>
-              {s}
-            </span>
+        {selectable && (
+          <li>
             <button
               type="button"
-              aria-label={`Quitar ${s}`}
-              title="Quitar"
+              aria-pressed={allSelected}
+              aria-label="Todos los archivos"
+              title="Buscar en todos los archivos"
               disabled={busy}
-              onClick={() => setPending(s)}
-              className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+              onClick={onSelectAll}
+              className={cn(
+                'rounded-xl border px-3 py-1.5 text-sm transition-colors disabled:opacity-40',
+                allSelected
+                  ? 'border-accent/50 bg-accent/10 text-foreground'
+                  : 'border-dashed border-border text-muted-foreground hover:bg-muted',
+              )}
             >
-              <CloseIcon className="size-3.5" />
+              Todos
             </button>
           </li>
-        ))}
+        )}
+        {sources.map((s) => {
+          const active = !selectable || selected.includes(s)
+          return (
+            <li
+              key={s}
+              className={cn(
+                'flex max-w-60 items-center gap-1 rounded-xl border py-1.5 pr-1 pl-1 text-sm transition-colors',
+                active ? 'border-border bg-background' : 'border-dashed border-border bg-muted/40',
+              )}
+            >
+              <button
+                type="button"
+                aria-pressed={selectable ? active : undefined}
+                aria-label={`Buscar en ${s}`}
+                title={
+                  selectable
+                    ? active
+                      ? 'No buscar en este archivo'
+                      : 'Buscar en este archivo'
+                    : s
+                }
+                disabled={busy || !selectable}
+                onClick={() => onToggle(s)}
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1 py-0.5 text-left',
+                  selectable && !busy && 'hover:bg-muted',
+                  !active && 'text-muted-foreground',
+                )}
+              >
+                <span
+                  className={cn(
+                    'grid size-7 shrink-0 place-items-center rounded-lg',
+                    active ? 'bg-accent/15 text-accent' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {selectable && active ? <CheckIcon className="size-3.5" /> : <FileIcon />}
+                </span>
+                <span className="min-w-0 flex-1 truncate" title={s}>
+                  {s}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Quitar ${s}`}
+                title="Quitar"
+                disabled={busy}
+                onClick={() => setPending(s)}
+                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+              >
+                <CloseIcon className="size-3.5" />
+              </button>
+            </li>
+          )
+        })}
         {busy && (
           <li className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-1.5 text-sm text-muted-foreground">
             <SpinnerIcon />

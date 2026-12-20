@@ -21,7 +21,8 @@ interface Props {
   docs: DocumentsState
   /** Ocupación del contexto del agente en el último turno. */
   context?: ContextUsage | null
-  onSend: (query: string) => void
+  /** `sources` solo viaja cuando la pregunta se acota a algunos archivos del hilo. */
+  onSend: (query: string, sources?: string[]) => void
   onAbort: () => void
 }
 
@@ -47,7 +48,7 @@ export function Composer({
     const query = text.trim()
     // No se envía mientras se indexa un adjunto: la respuesta no lo tendría en cuenta.
     if (!query || streaming || blocked || docs.busy) return
-    onSend(query)
+    onSend(query, docs.scope)
     setText('')
   }
 
@@ -84,7 +85,15 @@ export function Composer({
         dragging && 'border-accent bg-accent/5',
       )}
     >
-      <AttachmentList sources={docs.sources} busy={docs.busy} onRemove={(s) => void docs.remove(s)} />
+      <AttachmentList
+        sources={docs.sources}
+        busy={docs.busy}
+        onRemove={(s) => void docs.remove(s)}
+        selected={docs.selectedSources}
+        selectable={docs.selectable}
+        onToggle={docs.toggle}
+        onSelectAll={docs.selectAll}
+      />
       <label htmlFor="chat-input" className="sr-only">
         Escribí tu pregunta
       </label>

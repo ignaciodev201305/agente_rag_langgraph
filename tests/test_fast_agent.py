@@ -180,6 +180,27 @@ async def test_dynamic_prompt_has_date_and_sources(tmp_path):
     assert "No hay documentos adjuntos en esta conversación." in model.received[1][0].content
 
 
+async def test_dynamic_prompt_lists_only_the_scoped_sources(tmp_path):
+    model = make_model([text_message("ok"), text_message("ok")])
+    agent = _agent(tmp_path, model)
+    scoped = AgentContext(
+        available_sources=("propuesta_a.pdf",),
+        selected_sources=("propuesta_a.pdf",),
+    )
+    await agent.ainvoke(_ask("hola"), _cfg(), context=scoped, version="v2")
+    system = model.received[0][0].content
+    assert '<archivo nombre="propuesta_a.pdf"/>' in system
+    assert "propuesta_b.pdf" not in system
+    assert "acotada a esos archivos" in system
+
+    # Sin alcance acotado el prompt lista todos y no agrega la aclaración.
+    todos = AgentContext(available_sources=("propuesta_a.pdf", "propuesta_b.pdf"))
+    await agent.ainvoke(_ask("hola"), _cfg("t2"), context=todos, version="v2")
+    system = model.received[1][0].content
+    assert '<archivo nombre="propuesta_b.pdf"/>' in system
+    assert "acotada a esos archivos" not in system
+
+
 def test_source_name_is_escaped_and_limited():
     from xml.etree import ElementTree
 

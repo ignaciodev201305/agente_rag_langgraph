@@ -27,6 +27,19 @@ describe('chatReducer', () => {
     expect(s.messages).toMatchObject([{ role: 'human', content: 'hola' }])
   })
 
+  it('submit guarda el alcance elegido en el mensaje del usuario', () => {
+    const acotado = run([
+      { type: 'submit', query: 'hola', sources: ['propuesta_a.pdf'] },
+    ])
+    expect(acotado.messages[0]).toMatchObject({
+      role: 'human',
+      content: 'hola',
+      sources: ['propuesta_a.pdf'],
+    })
+    // Sin filtro no queda la clave: el mensaje se muestra sin badge.
+    expect(run([{ type: 'submit', query: 'hola' }]).messages[0].sources).toBeUndefined()
+  })
+
   it('acumula tokens y cierra con done (usage, truncated, documento y thread)', () => {
     const s = run([
       { type: 'submit', query: 'hola' },

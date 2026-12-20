@@ -22,6 +22,14 @@ class ModelNotAllowed(Exception):
     pass
 
 
+class SourcesNotAvailable(Exception):
+    """Alguno de los archivos elegidos para el turno no está indexado en el hilo."""
+
+    def __init__(self, missing: list[str]) -> None:
+        self.missing = missing
+        super().__init__(", ".join(missing))
+
+
 class DailyBudgetExceeded(Exception):
     pass
 
@@ -39,9 +47,19 @@ class ChatService:
         if body.model is not None and body.model not in self.whitelist:
             raise ModelNotAllowed("Modelo no permitido")
         thread_id = body.thread_id or str(uuid.uuid4())
+        indexed = tuple(await self.store.list_sources(thread_id))
+        # None (u omitido) deja el turno sin filtro: se consultan todos los archivos del hilo.
+        selected = tuple(body.sources) if body.sources is not None else None
+        if selected is not None:
+            indexed_names = set(indexed)
+            missing = [source for source in selected if source not in indexed_names]
+            if missing:
+                raise SourcesNotAvailable(missing)
         context = AgentContext(
             thread_id=thread_id,
-            available_sources=tuple(await self.store.list_sources(thread_id)),
+            # El prompt lista solo el alcance del turno: el subconjunto, o todos.
+            available_sources=selected if selected is not None else indexed,
+            selected_sources=selected,
             model_id=body.model if body.mode == "fast" else None,
         )
         config = {"configurable": {"thread_id": thread_id}}

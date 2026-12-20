@@ -27,6 +27,7 @@ from schemas import (
 from services.chat import (
     DailyBudgetExceeded,
     ModelNotAllowed,
+    SourcesNotAvailable,
     log_run,
     message_text,
     record_turn,
@@ -161,6 +162,11 @@ async def chat(body: ChatRequest, request: Request):
         graph_input, config, context, reservation_id = await state.chat.prepare(body)
     except ModelNotAllowed as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
+    except SourcesNotAvailable as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Documentos no disponibles en este hilo: {', '.join(exc.missing)}",
+        ) from None
     except DailyBudgetExceeded as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
     thread_id = context.thread_id

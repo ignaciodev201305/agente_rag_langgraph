@@ -44,11 +44,19 @@ function CopyButton({ text }: { text: string }) {
 export function MessageView({ message }: { message: ChatMessage }) {
   if (message.role === 'human') {
     return (
-      <li className="flex justify-end">
+      <li className="flex flex-col items-end gap-1">
         <p className="max-w-[85%] rounded-3xl bg-muted px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
           <span className="sr-only">Vos: </span>
           {message.content}
         </p>
+        {message.sources && message.sources.length > 0 && (
+          <p
+            className="max-w-[85%] truncate px-2 text-xs text-muted-foreground"
+            title={message.sources.join(', ')}
+          >
+            Alcance: {message.sources.join(', ')}
+          </p>
+        )}
       </li>
     )
   }

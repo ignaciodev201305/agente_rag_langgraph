@@ -1,9 +1,18 @@
-// Hook de adjuntos de la conversación: listar, subir (validado) y borrar sus PDF/DOCX.
-import { useCallback, useEffect, useRef, useState } from 'react'
+// Hook de adjuntos de la conversación: listar, subir (validado) y borrar sus PDF/DOCX, y
+// elegir en cuáles buscar en la próxima pregunta.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deleteDocument, listDocuments, uploadDocuments } from '@/api/client'
 import { validateFiles } from '@/lib/files'
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
+
+/** Filtro explícito: subconjunto no vacío y estricto de los archivos del hilo (null = todos). */
+interface Selection {
+  threadId: string
+  sources: string[]
+  /** Archivos que existían al elegir; los subidos después se suman solos. */
+  known: string[]
+}
 
 /**
  * `threadId` es la conversación abierta (null si todavía no tiene id);
@@ -12,6 +21,7 @@ const message = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 export function useDocuments(threadId: string | null, ensureThreadId: () => string) {
   // La lista se guarda con su thread: al cambiar de conversación no se muestra la anterior.
   const [listed, setListed] = useState<{ threadId: string; sources: string[] } | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
   const [busy, setBusy] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const threadRef = useRef(threadId)
@@ -73,8 +83,51 @@ export function useDocuments(threadId: string | null, ensureThreadId: () => stri
     [refresh],
   )
 
-  const sources = threadId && listed?.threadId === threadId ? listed.sources : []
-  return { sources, busy, errors, attach, remove }
+  const sources = useMemo(
+    () => (threadId && listed?.threadId === threadId ? listed.sources : []),
+    [threadId, listed],
+  )
+
+  // Selección efectiva: se deriva de la lista indexada para no arrastrar archivos borrados
+  // ni de otra conversación, y para sumar los recién subidos.
+  const selectedSources = useMemo(() => {
+    if (!threadId || selection?.threadId !== threadId || sources.length === 0) return sources
+    const kept = selection.sources.filter((s) => sources.includes(s))
+    const added = sources.filter((s) => !selection.known.includes(s))
+    const next = [...kept, ...added]
+    return next.length > 0 && next.length < sources.length ? next : sources
+  }, [threadId, selection, sources])
+
+  // Solo se manda el filtro cuando es un subconjunto estricto: "todos" viaja como ausencia.
+  const scope = selectedSources.length < sources.length ? selectedSources : undefined
+
+  const toggle = useCallback(
+    (source: string) => {
+      if (!threadId) return
+      const active = selectedSources.includes(source)
+        ? selectedSources.filter((s) => s !== source)
+        : [...selectedSources, source]
+      // Sin ninguno activo se vuelve a "todos": no se puede preguntar por ningún archivo.
+      if (active.length === 0 || active.length === sources.length) setSelection(null)
+      else setSelection({ threadId, sources: active, known: sources })
+    },
+    [threadId, sources, selectedSources],
+  )
+
+  const selectAll = useCallback(() => setSelection(null), [])
+
+  return {
+    sources,
+    selectedSources,
+    scope,
+    selectable: sources.length >= 2,
+    toggle,
+    selectAll,
+    busy,
+    errors,
+    attach,
+    remove,
+  }
 }
 
 export type DocumentsState = ReturnType<typeof useDocuments>

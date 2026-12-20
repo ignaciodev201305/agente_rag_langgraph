@@ -10,11 +10,11 @@ from harness.context import AgentContext
 from harness.tools import UNTRUSTED_NOTE, build_tools
 
 
-def make_runtime(events: list | None = None) -> ToolRuntime:
+def make_runtime(events: list | None = None, context: AgentContext | None = None) -> ToolRuntime:
     writer = events.append if events is not None else (lambda _: None)
     return ToolRuntime(
         state={},
-        context=AgentContext(collection="mi_col", thread_id="t-1"),
+        context=context or AgentContext(collection="mi_col", thread_id="t-1"),
         config={},
         stream_writer=writer,
         tool_call_id="1",
@@ -39,11 +39,32 @@ async def test_buscar_documentos_formats_and_emits():
         '<documento fuente="a.pdf" pagina="3">\nHola\n</documento>\n\n'
         '<documento fuente="b.docx">\nChau\n</documento>'
     )
-    store.search.assert_awaited_once_with("consulta", k=6, collection="mi_col", thread_id="t-1")
+    store.search.assert_awaited_once_with(
+        "consulta", k=6, collection="mi_col", thread_id="t-1", sources=None
+    )
     assert events == [
         {"tool": "buscar_documentos", "status": "start"},
         {"tool": "buscar_documentos", "status": "end"},
     ]
+
+
+async def test_buscar_documentos_passes_selected_sources():
+    store = SimpleNamespace(search=AsyncMock(return_value=[]))
+    docs_tool, _ = build_tools(store, AsyncMock())
+    context = AgentContext(
+        collection="mi_col",
+        thread_id="t-1",
+        available_sources=("propuesta_a.pdf",),
+        selected_sources=("propuesta_a.pdf",),
+    )
+    await docs_tool.coroutine("consulta", make_runtime(context=context))
+    store.search.assert_awaited_once_with(
+        "consulta",
+        k=6,
+        collection="mi_col",
+        thread_id="t-1",
+        sources=("propuesta_a.pdf",),
+    )
 
 
 async def test_buscar_documentos_empty_and_error():
@@ -69,6 +90,23 @@ async def test_buscar_web_formats_and_clamps():
     assert kwargs["search_depth"] == "advanced"
     await web_tool.coroutine("q", make_runtime(), max_resultados=0)
     assert tavily.search.await_args.kwargs["max_results"] == 1
+
+
+async def test_buscar_web_ignores_selected_sources():
+    tavily = SimpleNamespace(
+        search=AsyncMock(return_value={"results": [{"title": "T", "url": "http://u"}]})
+    )
+    _, web_tool = build_tools(SimpleNamespace(), tavily)
+    context = AgentContext(
+        collection="mi_col",
+        thread_id="t-1",
+        available_sources=("propuesta_a.pdf",),
+        selected_sources=("propuesta_a.pdf",),
+    )
+    out = await web_tool.coroutine("q", make_runtime(context=context), max_resultados=3)
+    # Elegir documentos no toca el permiso ni el alcance de la búsqueda web.
+    assert "<resultado_web" in out
+    assert tavily.search.await_args.kwargs["max_results"] == 3
 
 
 async def test_buscar_web_error_does_not_raise():
@@ -114,7 +152,9 @@ async def test_buscar_documentos_without_context():
     runtime = make_runtime()
     runtime.context = None
     await docs_tool.coroutine("x", runtime)
-    store.search.assert_awaited_once_with("x", k=6, collection=None, thread_id=None)
+    store.search.assert_awaited_once_with(
+        "x", k=6, collection=None, thread_id=None, sources=None
+    )
 
 
 async def test_generar_informe_validates_the_report():

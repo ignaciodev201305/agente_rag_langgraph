@@ -7,6 +7,8 @@ export interface ChatRequest {
   mode: Mode
   thread_id?: string
   stream: boolean
+  /** Archivos del hilo en los que buscar; omitido o null consulta todos. */
+  sources?: string[]
 }
 
 export interface Usage {

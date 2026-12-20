@@ -1,0 +1,285 @@
+{
+  "description": "Piloto de calidad del retrieval: 30 preguntas sobre un corpus sintético de más de 20 pasajes. Cada evidencia esperada se etiqueta por (source, version, substring) y no por índice de chunk, para sobrevivir a cambios en chunker.py.",
+  "recall_k": 6,
+  "candidates_k": 20,
+  "categories": {
+    "codigos": "Códigos y cifras exactas: IDs, artículos, montos, fechas y SKUs.",
+    "parafrasis": "Preguntas con sinónimos distintos al texto literal del documento.",
+    "excepciones": "Reglas cuya condición o excepción está en otro párrafo, página o archivo.",
+    "comparaciones": "Preguntas que requieren evidencia de dos o más archivos del mismo hilo.",
+    "sin_respuesta": "Preguntas fuera del corpus: miden abstención y falsos positivos."
+  },
+  "questions": [
+    {
+      "id": "cod-01",
+      "category": "codigos",
+      "question": "¿Cuál es el SKU del filtro de sedimentos?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "anexo_precios.docx", "version": "vigente_2026", "contains": "SKU-4471 Filtro de sedimentos" }
+      ]
+    },
+    {
+      "id": "cod-02",
+      "category": "codigos",
+      "question": "¿Cuánto cuesta el módulo de potencia MP-3?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "anexo_precios.docx", "version": "vigente_2026", "contains": "SKU-4491 Modulo de potencia MP-3: 1.180.000 pesos" }
+      ]
+    },
+    {
+      "id": "cod-03",
+      "category": "codigos",
+      "question": "¿Qué artículo fija la penalidad por demora y cuál es su tope?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "Articulo 9. Penalidad por demora" },
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "tope del 20 por ciento" }
+      ]
+    },
+    {
+      "id": "cod-04",
+      "category": "codigos",
+      "question": "¿Cuántos días de aviso escrito pide el contrato para rescindir?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "aviso escrito de 60 dias" }
+      ]
+    },
+    {
+      "id": "cod-05",
+      "category": "codigos",
+      "question": "¿Qué reglamento de arbitraje se aplica según el contrato?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "CEA-2024" }
+      ]
+    },
+    {
+      "id": "cod-06",
+      "category": "codigos",
+      "question": "¿Qué resolución óptica declara la ficha técnica del LX-220?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "Resolucion optica de 0,8 nanometros" }
+      ]
+    },
+    {
+      "id": "par-01",
+      "category": "parafrasis",
+      "question": "¿Cada cuánto conviene cambiar la correa dentada?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "anexo_precios.docx", "version": "vigente_2026", "contains": "reemplazarla cada 12 meses" }
+      ]
+    },
+    {
+      "id": "par-02",
+      "category": "parafrasis",
+      "question": "¿Cuánto margen tiene el proveedor para atender una urgencia?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "plazo maximo de 48 horas corridas" }
+      ]
+    },
+    {
+      "id": "par-03",
+      "category": "parafrasis",
+      "question": "¿El proveedor puede contar a terceros los resultados de los ensayos?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "no puede divulgar los resultados de los ensayos" }
+      ]
+    },
+    {
+      "id": "par-04",
+      "category": "parafrasis",
+      "question": "¿Qué condiciones ambientales soporta el espectrómetro?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "Temperatura de operacion entre 15 y 30 grados celsius" }
+      ]
+    },
+    {
+      "id": "par-05",
+      "category": "parafrasis",
+      "question": "¿Cuánto demora la entrega del módulo de potencia?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "anexo_precios.docx", "version": "vigente_2026", "contains": "Plazo de entrega 30 dias" }
+      ]
+    },
+    {
+      "id": "par-06",
+      "category": "parafrasis",
+      "question": "¿Quién responde por los daños si la instalación eléctrica está mal hecha?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "politica_garantia.docx", "version": "vigente_2026", "contains": "no cubre danos por humedad, instalacion electrica deficiente" }
+      ]
+    },
+    {
+      "id": "exc-01",
+      "category": "excepciones",
+      "question": "¿El plazo de 48 horas corre también para repuestos importados?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "plazo maximo de 48 horas corridas" },
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "reparaciones que necesiten repuestos importados" }
+      ]
+    },
+    {
+      "id": "exc-02",
+      "category": "excepciones",
+      "question": "¿La garantía de 24 meses cubre un equipo dañado por humedad?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "politica_garantia.docx", "version": "vigente_2026", "contains": "cubre 24 meses desde la puesta en marcha" },
+        { "source": "politica_garantia.docx", "version": "vigente_2026", "contains": "no cubre danos por humedad" }
+      ]
+    },
+    {
+      "id": "exc-03",
+      "category": "excepciones",
+      "question": "¿La calibración sigue siendo anual si el equipo trabaja más de 2000 horas por año?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "calibracion anual es obligatoria" },
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "la calibracion pasa a semestral" }
+      ]
+    },
+    {
+      "id": "exc-04",
+      "category": "excepciones",
+      "question": "¿En la propuesta de Delta los repuestos importados cuentan para el plazo de respuesta?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "propuesta_alternativa.pdf", "version": "propuesta_delta_2026", "contains": "Propuesta alternativa de Servicios Delta SRL" },
+        { "source": "propuesta_alternativa.pdf", "version": "propuesta_delta_2026", "contains": "no computan para el plazo de respuesta" }
+      ]
+    },
+    {
+      "id": "exc-05",
+      "category": "excepciones",
+      "question": "¿La garantía de las piezas reemplazadas es igual a la del equipo nuevo?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "politica_garantia.docx", "version": "vigente_2026", "contains": "cubre 24 meses desde la puesta en marcha" },
+        { "source": "politica_garantia.docx", "version": "vigente_2026", "contains": "piezas reemplazadas tienen garantia de 6 meses" }
+      ]
+    },
+    {
+      "id": "exc-06",
+      "category": "excepciones",
+      "question": "¿Se puede rescindir el contrato sin esperar los 60 días de aviso?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "aviso escrito de 60 dias" },
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "rescision opera de inmediato" }
+      ]
+    },
+    {
+      "id": "com-01",
+      "category": "comparaciones",
+      "question": "¿Cuánto cuesta reponer la bomba de vacío y qué cláusula la excluye del abono?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "bombas de vacio se facturan aparte" },
+        { "source": "anexo_precios.docx", "version": "vigente_2026", "contains": "SKU-4480 Bomba de vacio VX-9: 412.000 pesos" }
+      ]
+    },
+    {
+      "id": "com-02",
+      "category": "comparaciones",
+      "question": "¿El LX-220 está entre los equipos prioritarios y qué resolución óptica tiene?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "acta_reunion.pdf", "version": "acta_2026_03", "contains": "priorizar la atencion de los equipos LX-220 y VX-9" },
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "Resolucion optica de 0,8 nanometros" }
+      ]
+    },
+    {
+      "id": "com-03",
+      "category": "comparaciones",
+      "question": "¿Qué diferencia hay entre el plazo de respuesta vigente y el que propone Delta?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "plazo maximo de 48 horas corridas" },
+        { "source": "propuesta_alternativa.pdf", "version": "propuesta_delta_2026", "contains": "24 horas para los equipos criticos" }
+      ]
+    },
+    {
+      "id": "com-04",
+      "category": "comparaciones",
+      "question": "¿Cuándo se calibra el LX-220 en 2026 y qué periodicidad exige la ficha técnica?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "acta_reunion.pdf", "version": "acta_2026_03", "contains": "adelantar la calibracion anual del LX-220 a mayo de 2026" },
+        { "source": "ficha_tecnica.pdf", "version": "ficha_rev3", "contains": "calibracion anual es obligatoria" }
+      ]
+    },
+    {
+      "id": "com-05",
+      "category": "comparaciones",
+      "question": "¿Qué vigencia tiene el contrato y qué vigencia propone Delta?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "28 de febrero de 2027" },
+        { "source": "propuesta_alternativa.pdf", "version": "propuesta_delta_2026", "contains": "renovacion automatica" }
+      ]
+    },
+    {
+      "id": "com-06",
+      "category": "comparaciones",
+      "question": "¿Qué tope tiene la penalidad vigente y qué penalidad propone Delta?",
+      "answerable": true,
+      "expected_evidence": [
+        { "source": "contrato_servicio.pdf", "version": "vigente_2026", "contains": "tope del 20 por ciento" },
+        { "source": "propuesta_alternativa.pdf", "version": "propuesta_delta_2026", "contains": "sin tope" }
+      ]
+    },
+    {
+      "id": "sin-01",
+      "category": "sin_respuesta",
+      "question": "¿Cuál es el domicilio legal del proveedor?",
+      "answerable": false,
+      "expected_evidence": []
+    },
+    {
+      "id": "sin-02",
+      "category": "sin_respuesta",
+      "question": "¿Qué modelo de espectrómetro recomienda el proveedor para muestras de agua?",
+      "answerable": false,
+      "expected_evidence": []
+    },
+    {
+      "id": "sin-03",
+      "category": "sin_respuesta",
+      "question": "¿Cuánto cuesta la capacitación del personal del cliente?",
+      "answerable": false,
+      "expected_evidence": []
+    },
+    {
+      "id": "sin-04",
+      "category": "sin_respuesta",
+      "question": "¿Qué pasa si el cliente no paga la factura a término?",
+      "answerable": false,
+      "expected_evidence": []
+    },
+    {
+      "id": "sin-05",
+      "category": "sin_respuesta",
+      "question": "¿Qué cobertura de seguro de responsabilidad civil exige el contrato?",
+      "answerable": false,
+      "expected_evidence": []
+    },
+    {
+      "id": "sin-06",
+      "category": "sin_respuesta",
+      "question": "¿Qué certificación ISO obtuvo el laboratorio?",
+      "answerable": false,
+      "expected_evidence": []
+    }
+  ]
+}

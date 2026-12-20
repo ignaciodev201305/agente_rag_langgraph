@@ -158,6 +158,7 @@ Request (`POST /api/chat`):
 | `thread_id` | nuevo | UUID de una conversación existente; si falta se crea uno |
 | `model` | el de `FAST_MODEL` | Un id de la whitelist (422 si no está). **Solo aplica a `fast`; en `deep` se ignora**, porque ahí cada rol usa su propio modelo |
 | `stream` | `true` | `false` devuelve un JSON |
+| `sources` | todos | Lista de archivos del hilo en los que buscar (hasta 50, sin duplicados). Si falta o es `null` se consultan todos; si alguno no está indexado en el hilo responde **400** con los nombres que faltan. Acota solo `buscar_documentos`, no `buscar_web` |
 
 ```bash
 # SSE (-N desactiva el buffer de curl)
@@ -232,6 +233,8 @@ curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/api/threads/<uuid>
 ### Documentos
 
 Cada conversación tiene sus propios adjuntos: `buscar_documentos` solo busca entre los archivos del `thread_id` de la corrida, y el mismo nombre de archivo puede estar en dos conversaciones sin pisarse. Se puede adjuntar antes del primer mensaje: el cliente genera el UUID de la conversación y lo manda después en `POST /api/chat`.
+
+La pregunta puede acotarse a algunos de esos archivos con `sources`; el filtro se aplica igual en `fast` y `deep` (ambos usan `buscar_documentos`), el prompt del turno lista solo los archivos en alcance y la búsqueda web no cambia. En el cliente, los chips de adjuntos se togglean cuando hay dos o más archivos, y la pregunta muestra el alcance usado (`Alcance: contrato.pdf`).
 
 ```bash
 THREAD=$(python -c "import uuid; print(uuid.uuid4())")

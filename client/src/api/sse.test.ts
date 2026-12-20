@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { readSseEvents } from './sse'
+import { describe, expect, it, vi } from 'vitest'
+import { readSseEvents, streamChat } from './sse'
 import type { SseEvent } from './types'
 
 const encoder = new TextEncoder()
@@ -74,5 +74,27 @@ describe('readSseEvents', () => {
     const events = await collect([DONE + 'event: token\ndata: {"text":"x"}\n\n'])
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ type: 'done', threadId: 't1', documentId: null })
+  })
+})
+
+describe('streamChat', () => {
+  it('manda en el cuerpo los sources del alcance elegido', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(responseFrom([DONE]))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await streamChat(
+        { query: 'q', mode: 'fast', sources: ['propuesta_a.pdf'] },
+        new AbortController().signal,
+      )
+      const init = fetchMock.mock.calls[0][1] as RequestInit
+      expect(JSON.parse(String(init.body))).toEqual({
+        query: 'q',
+        mode: 'fast',
+        sources: ['propuesta_a.pdf'],
+        stream: true,
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

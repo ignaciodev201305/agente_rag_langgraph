@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 
 from api.security import MAX_UPLOAD_FILES, require_api_key
 from persistence.docx_export import read_docx_title, resolve_docx, suggested_filename
+from persistence.rag.store import IndexingError
 from schemas import DocumentList, RejectedFile, UploadedFile, UploadResult
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ SIGNATURES = {".pdf": b"%PDF-", ".docx": b"PK\x03\x04"}
 PROCESS_ERROR = "No se pudo procesar el archivo (vacío, dañado o sin texto)."
 RATE_LIMIT_ERROR = "El servicio de embeddings está saturado. Probá de nuevo en unos segundos."
 PROVIDER_ERROR = "Falló el servicio de embeddings. Probá de nuevo más tarde."
+INDEXING_ERROR = "No se pudo guardar el documento indexado. Se mantuvo la versión anterior."
 
 
 def _clean_name(filename: str | None) -> str:
@@ -91,6 +93,10 @@ async def upload_documents(
             except openai.APIError:
                 logger.exception("Falló el proveedor de embeddings al indexar un archivo")
                 rejected.append(RejectedFile(name=name, reason=PROVIDER_ERROR))
+                continue
+            except IndexingError:
+                logger.exception("Falló la escritura del documento indexado")
+                rejected.append(RejectedFile(name=name, reason=INDEXING_ERROR))
                 continue
             except Exception:
                 logger.exception("No se pudo indexar un archivo subido")

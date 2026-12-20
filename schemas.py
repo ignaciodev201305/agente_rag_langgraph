@@ -45,6 +45,8 @@ class DocumentModel(BaseModel):
 
 
 MAX_QUERY_CHARS = 4000
+MAX_SOURCES = 50
+MAX_SOURCE_NAME_CHARS = 255
 
 
 class ChatRequest(BaseModel):
@@ -57,6 +59,9 @@ class ChatRequest(BaseModel):
     thread_id: str | None = None
     model: str | None = None
     stream: bool = True
+    # None (u omitido) consulta todos los documentos del hilo; una lista acota la búsqueda
+    # documental a esos archivos. La API valida que existan en la conversación.
+    sources: list[str] | None = None
 
     @field_validator("thread_id")
     @classmethod
@@ -68,6 +73,27 @@ class ChatRequest(BaseModel):
             return str(uuid.UUID(value))
         except ValueError as exc:
             raise ValueError("thread_id debe ser un UUID") from exc
+
+    @field_validator("sources")
+    @classmethod
+    def _clean_sources(cls, value: list[str] | None) -> list[str] | None:
+        """Normaliza la selección: sin vacíos ni duplicados, acotada en cantidad y tamaño."""
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        for raw in value:
+            name = raw.strip()
+            if not name:
+                raise ValueError("los nombres de archivo no pueden estar vacíos")
+            if len(name) > MAX_SOURCE_NAME_CHARS:
+                raise ValueError(f"cada nombre admite hasta {MAX_SOURCE_NAME_CHARS} caracteres")
+            if name not in cleaned:
+                cleaned.append(name)
+        if not cleaned:
+            raise ValueError("sources no puede ser una lista vacía; omitilo para usar todos")
+        if len(cleaned) > MAX_SOURCES:
+            raise ValueError(f"sources admite hasta {MAX_SOURCES} archivos")
+        return cleaned
 
 
 class Usage(BaseModel):

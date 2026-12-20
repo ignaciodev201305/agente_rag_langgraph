@@ -10,7 +10,7 @@ import aiosqlite
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import DeterministicFakeEmbedding
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from api.main import create_app
@@ -25,6 +25,7 @@ from persistence.rag.store import DocumentStore
 from settings import Settings
 from tests.fakes import FailingChatModel, make_model, text_message, tool_call_message
 from tests.test_deep_agent import DOC, SPECS, _fake, _task, _writer_output
+from tests.test_rag import make_pdf
 
 HEADERS = {"X-API-Key": "test-key"}
 FAST_SPEC = ModelSpec("fake/a", "A", True, 1.0, 1.0)
@@ -67,7 +68,9 @@ def _deep_agent(tools, orchestrator: list[AIMessage] | None = None):
 
 
 @contextmanager
-def make_client(tmp_path: Path, *, fast=None, deep=None, graph=None, **settings_kw):
+def make_client(
+    tmp_path: Path, *, fast=None, deep=None, graph=None, fast_model=None, **settings_kw
+):
     """App real con Resources inyectados; `fast`/`deep` son listas de respuestas o agentes."""
     settings = Settings(
         docx_dir=tmp_path / "docx",
@@ -80,8 +83,8 @@ def make_client(tmp_path: Path, *, fast=None, deep=None, graph=None, **settings_
     tools = build_tools(store, _FakeTavily())
     if graph is None:
         fast_agent = None
-        if fast is not None:
-            model = make_model(fast)
+        model = fast_model or (make_model(fast) if fast is not None else None)
+        if model is not None:
             fast_agent = build_fast_agent(
                 model=model,
                 fallback_model=model,
@@ -234,6 +237,91 @@ def test_invalid_request_bodies_are_422(tmp_path):
         assert chat(client, query="a" * 4001).status_code == 422
         assert chat(client, thread_id="no-es-uuid").status_code == 422
         assert chat(client, mode="auto").status_code == 422
+        # Una selección vacía no es "todos": se omite el campo para eso.
+        assert chat(client, sources=[]).status_code == 422
+
+
+def test_chat_request_normalizes_sources():
+    from pydantic import ValidationError
+
+    from schemas import MAX_SOURCES, ChatRequest
+
+    assert ChatRequest(query="x").sources is None
+    assert ChatRequest(query="x", sources=None).sources is None
+    assert ChatRequest(query="x", sources=[" b.pdf ", "a.pdf", "b.pdf"]).sources == [
+        "b.pdf",
+        "a.pdf",
+    ]
+    for invalid in ([], [""], ["   "], ["a.pdf"] + [f"{i}.pdf" for i in range(MAX_SOURCES)]):
+        with pytest.raises(ValidationError):
+            ChatRequest(query="x", sources=invalid)
+
+
+def _upload_scope_docs(client: TestClient, thread: str, tmp_path: Path) -> None:
+    """Sube `propuesta_a.pdf` (30 dias de soporte) y `propuesta_b.pdf` (45 dias) al hilo."""
+    a = make_pdf(tmp_path / "a.pdf", ["La propuesta A ofrece 30 dias de soporte"])
+    b = make_pdf(tmp_path / "b.pdf", ["La propuesta B ofrece 45 dias de soporte"])
+    resp = client.post(
+        f"/api/threads/{thread}/documents",
+        files=[
+            ("files", ("propuesta_a.pdf", a.read_bytes())),
+            ("files", ("propuesta_b.pdf", b.read_bytes())),
+        ],
+        headers=HEADERS,
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_chat_sources_restrict_the_turn_scope(tmp_path):
+    thread = str(uuid.uuid4())
+    model = make_model(
+        [
+            tool_call_message("buscar_documentos", {"consulta": "días de soporte"}, "c1"),
+            text_message("Son 30 días."),
+        ]
+    )
+    with make_client(tmp_path, fast_model=model) as client:
+        _upload_scope_docs(client, thread, tmp_path)
+        resp = chat(client, stream=False, thread_id=thread, sources=["propuesta_a.pdf"])
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["answer"] == "Son 30 días."
+
+    # El prompt del turno lista solo el archivo elegido.
+    system = model.received[0][0].content
+    assert '<archivo nombre="propuesta_a.pdf"/>' in system
+    assert "propuesta_b.pdf" not in system
+    assert "acotada a esos archivos" in system
+    # La búsqueda documental del turno devolvió solo fragmentos de ese archivo.
+    tool_msgs = [m for m in model.received[1] if isinstance(m, ToolMessage)]
+    assert tool_msgs and 'fuente="propuesta_a.pdf"' in tool_msgs[0].content
+    assert "propuesta_b.pdf" not in tool_msgs[0].content
+
+
+def test_chat_source_missing_from_thread_is_400(tmp_path):
+    thread = str(uuid.uuid4())
+    with make_client(tmp_path, fast=[text_message("x")]) as client:
+        _upload_scope_docs(client, thread, tmp_path)
+        missing = chat(
+            client,
+            stream=False,
+            thread_id=thread,
+            sources=["propuesta_a.pdf", "propuesta_c.pdf"],
+        )
+        assert missing.status_code == 400
+        assert missing.json()["detail"] == (
+            "Documentos no disponibles en este hilo: propuesta_c.pdf"
+        )
+
+        deleted = client.delete(
+            f"/api/threads/{thread}/documents/propuesta_a.pdf", headers=HEADERS
+        )
+        assert deleted.status_code == 200
+        removed = chat(client, stream=False, thread_id=thread, sources=["propuesta_a.pdf"])
+        assert removed.status_code == 400
+        assert "propuesta_a.pdf" in removed.json()["detail"]
+
+        # Ningún pedido rechazado registró la conversación.
+        assert client.get("/api/threads", headers=HEADERS).json()["items"] == []
 
 
 def test_selected_model_is_used_in_fast_mode(tmp_path):

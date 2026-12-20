@@ -89,7 +89,7 @@ export default function App() {
           state={chat.state}
           loadingThread={chat.loadingThread}
           docs={docs}
-          onSend={(q, m) => void chat.send(q, m)}
+          onSend={(q, m, s) => void chat.send(q, m, s)}
           onAbort={chat.abort}
         />
       </div>

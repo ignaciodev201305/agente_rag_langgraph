@@ -21,7 +21,7 @@ interface Props {
   state: ChatState
   loadingThread: boolean
   docs: DocumentsState
-  onSend: (query: string, mode: Mode) => void
+  onSend: (query: string, mode: Mode, sources?: string[]) => void
   onAbort: () => void
 }
 
@@ -66,7 +66,7 @@ export function ChatPanel({ state, loadingThread, docs, onSend, onAbort }: Props
     scrollToEnd()
   }, [state.messages.length, state.threadId])
 
-  const send = (query: string) => onSend(query, mode)
+  const send = (query: string, sources?: string[]) => onSend(query, mode, sources)
 
   return (
     <main className={cn('relative flex min-h-0 flex-1 flex-col', empty && 'justify-center')}>

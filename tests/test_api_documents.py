@@ -259,3 +259,51 @@ def test_same_origin_and_allowed_origins_pass(tmp_path):
 
 def _upload_with(client, headers):
     return client.post(DOCS, files=[("files", ("a.pdf", b"%PDF-"))], headers=headers)
+
+
+
+def test_failed_replace_keeps_previous_version_and_preserves_rate_limit(tmp_path):
+    """Un RateLimitError real en embeddings se reporta como tal y conserva la versión previa."""
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+    import openai
+
+    from api.routes_documents import RATE_LIMIT_ERROR
+
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path, text="El plazo de entrega es de 45 dias"))])
+        request = httpx.Request("POST", "https://openrouter.ai/api/v1/embeddings")
+        rate_err = openai.RateLimitError(
+            "rate limit", response=httpx.Response(429, request=request), body=None
+        )
+        with patch.object(
+            type(client.app.state.store._embeddings), "embed_documents", side_effect=rate_err
+        ):
+            body = _upload(
+                client, [("a.pdf", _pdf(tmp_path, text="El plazo de entrega es de 60 dias"))]
+            ).json()
+        assert body["files"] == []
+        assert body["rejected"] == [{"name": "a.pdf", "reason": RATE_LIMIT_ERROR}]
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}
+        found = asyncio.run(client.app.state.store.search("plazo", k=6, thread_id=THREAD))
+        assert found and all("45 dias" in r.page_content for r in found)
+
+
+def test_indexing_error_reports_previous_version_kept(tmp_path):
+    from persistence.rag.store import IndexingError
+
+    with make_client(tmp_path) as client:
+        _upload(client, [("a.pdf", _pdf(tmp_path, text="Plazo de 45 dias"))])
+        real_add = client.app.state.store._add_file
+        client.app.state.store._add_file = lambda *a, **kw: (_ for _ in ()).throw(
+            IndexingError("boom")
+        )
+        try:
+            body = _upload(client, [("a.pdf", _pdf(tmp_path, text="Plazo de 60 dias"))]).json()
+        finally:
+            client.app.state.store._add_file = real_add
+        assert body["files"] == []
+        assert "versión anterior" in body["rejected"][0]["reason"]
+        assert client.get(DOCS, headers=HEADERS).json() == {"sources": ["a.pdf"]}

@@ -50,9 +50,11 @@ def _tools(tmp_path: Path, collections: list | None = None):
     if collections is not None:
         original = store.search
 
-        async def spy(query, *, k, collection=None, thread_id=None):
-            collections.append(collection)
-            return await original(query, k=k, collection=collection, thread_id=thread_id)
+        async def spy(query, *, k, collection=None, thread_id=None, sources=None):
+            collections.append((collection, sources))
+            return await original(
+                query, k=k, collection=collection, thread_id=thread_id, sources=sources
+            )
 
         store.search = spy
     store._db().add_documents(
@@ -145,17 +147,33 @@ async def test_full_flow_returns_document_model_and_shared_budget(tmp_path):
 
 
 async def test_docs_tool_in_subagent_runs_and_receives_context(tmp_path):
-    collections: list[str | None] = []
+    collections: list[tuple[str | None, tuple[str, ...] | None]] = []
     agent, models = _full_flow(tmp_path, collections)
     ctx = AgentContext(collection="mi_coleccion")
     with use_budget(RunBudget()):
         await agent.ainvoke(_ask(), context=ctx)
     # El context de la corrida llega a la tool que corre dentro del subagente.
-    assert collections == ["mi_coleccion"]
+    assert collections == [("mi_coleccion", None)]
     second_call = models["res"].received[1]
     tool_msgs = [m for m in second_call if isinstance(m, ToolMessage)]
     # La colección elegida está vacía, así que la tool respondió sin fragmentos.
     assert tool_msgs and "No se encontraron" in tool_msgs[0].content
+
+
+async def test_docs_tool_in_subagent_respects_selected_sources(tmp_path):
+    collections: list[tuple[str | None, tuple[str, ...] | None]] = []
+    agent, models = _full_flow(tmp_path, collections)
+    ctx = AgentContext(
+        collection="documentos",
+        available_sources=("a.pdf",),
+        selected_sources=("a.pdf",),
+    )
+    with use_budget(RunBudget()):
+        await agent.ainvoke(_ask(), context=ctx)
+    # El alcance elegido en el turno llega a la búsqueda documental del modo deep.
+    assert collections == [("documentos", ("a.pdf",))]
+    tool_msgs = [m for m in models["res"].received[1] if isinstance(m, ToolMessage)]
+    assert tool_msgs and 'fuente="a.pdf"' in tool_msgs[0].content
 
 
 async def test_small_budget_truncates_run(tmp_path):

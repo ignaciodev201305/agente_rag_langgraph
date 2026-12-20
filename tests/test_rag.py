@@ -180,3 +180,154 @@ async def test_documents_are_scoped_by_thread(store: DocumentStore, tmp_path: Pa
     assert await store.delete_source("uno.pdf", "t1") >= 1
     assert await store.list_sources("t1") == []
     assert await store.list_sources("t2") == ["solo_t2.pdf", "uno.pdf"]
+
+
+def test_where_filters_by_thread_and_selected_sources():
+    from persistence.rag.store import _where
+
+    assert _where("t1", sources=["a.pdf"]) == {
+        "$and": [{"thread_id": "t1"}, {"source": {"$in": ["a.pdf"]}}]
+    }
+    assert _where(None, sources=["a.pdf", "b.pdf"]) == {"source": {"$in": ["a.pdf", "b.pdf"]}}
+    assert _where("t1") == {"thread_id": "t1"}
+
+
+async def test_search_scoped_to_selected_sources(store: DocumentStore, tmp_path: Path):
+    a = make_pdf(tmp_path / "a.pdf", ["La propuesta A ofrece 30 dias de soporte"])
+    b = make_pdf(tmp_path / "b.pdf", ["La propuesta B ofrece 45 dias de soporte"])
+    await store.add_file(str(a), "propuesta_a.pdf", "t1")
+    await store.add_file(str(b), "propuesta_b.pdf", "t1")
+
+    solo_a = await store.search(
+        "días de soporte", k=6, thread_id="t1", sources=["propuesta_a.pdf"]
+    )
+    assert solo_a and {r.metadata["source"] for r in solo_a} == {"propuesta_a.pdf"}
+    assert all("30 dias" in r.page_content for r in solo_a)
+
+    ambas = await store.search(
+        "días de soporte", k=6, thread_id="t1", sources=["propuesta_a.pdf", "propuesta_b.pdf"]
+    )
+    assert {r.metadata["source"] for r in ambas} == {"propuesta_a.pdf", "propuesta_b.pdf"}
+
+    # Sin `sources` (None) se consultan todos los documentos del hilo.
+    todos = await store.search("dias de soporte", k=6, thread_id="t1")
+    assert {r.metadata["source"] for r in todos} == {"propuesta_a.pdf", "propuesta_b.pdf"}
+
+
+async def test_scoped_search_keeps_thread_isolation(store: DocumentStore, tmp_path: Path):
+    a = make_pdf(tmp_path / "a.pdf", ["La propuesta A ofrece 30 dias de soporte"])
+    otro = make_pdf(tmp_path / "o.pdf", ["Otro hilo: la propuesta A ofrece 90 dias"])
+    await store.add_file(str(a), "propuesta_a.pdf", "t1")
+    await store.add_file(str(otro), "propuesta_a.pdf", "t2")
+
+    found = await store.search("propuesta dias", k=6, thread_id="t1", sources=["propuesta_a.pdf"])
+    assert found and {r.metadata["thread_id"] for r in found} == {"t1"}
+    assert all("90 dias" not in r.page_content for r in found)
+    # Un archivo que no está en el hilo no aporta fragmentos.
+    assert await store.search("dias", k=6, thread_id="t1", sources=["propuesta_b.pdf"]) == []
+
+
+
+async def test_failed_replacement_preserves_previous_version(tmp_path: Path):
+    """Un fallo de embeddings al re-subir conserva la versión previa y luego permite reintentar."""
+    from unittest.mock import patch
+
+    from persistence.rag.store import IndexingError
+
+    embeddings = DeterministicFakeEmbedding(size=32)
+    store = DocumentStore(embeddings, str(tmp_path / "chroma"))
+    pdf = make_pdf(tmp_path / "a.pdf", ["El plazo de entrega es de 45 dias"])
+    await store.add_file(str(pdf), "a.pdf", "t1")
+    await store.add_file(str(pdf), "a.pdf", "t2")
+
+    make_pdf(pdf, ["El plazo de entrega es de 60 dias"])
+    with (
+        patch.object(
+            DeterministicFakeEmbedding,
+            "embed_documents",
+            side_effect=RuntimeError("embeddings caidos"),
+        ),
+        pytest.raises(IndexingError),
+    ):
+        await store.add_file(str(pdf), "a.pdf", "t1")
+
+    for thread_id in ("t1", "t2"):
+        assert await store.list_sources(thread_id) == ["a.pdf"]
+        found = await store.search("plazo de entrega", k=6, thread_id=thread_id)
+        assert found and all("45 dias" in chunk.page_content for chunk in found)
+
+    # Reintento exitoso en t1: solo queda la versión nueva y t2 sigue intacto.
+    await store.add_file(str(pdf), "a.pdf", "t1")
+    t1 = await store.search("plazo de entrega", k=6, thread_id="t1")
+    t2 = await store.search("plazo de entrega", k=6, thread_id="t2")
+    assert t1 and all("60 dias" in chunk.page_content for chunk in t1)
+    assert t2 and all("45 dias" in chunk.page_content for chunk in t2)
+
+
+async def test_failed_write_removes_partial_chunks(tmp_path: Path):
+    """Un fallo a mitad de escritura no deja chunks parciales ni borra la versión previa."""
+    from persistence.rag.store import IndexingError
+
+    store = DocumentStore(DeterministicFakeEmbedding(size=32), str(tmp_path / "chroma"))
+    pdf = make_pdf(tmp_path / "a.pdf", ["La garantia cubre 24 meses"])
+    await store.add_file(str(pdf), "a.pdf", "t1")
+    db = store._db()
+    real_upsert = db._collection.upsert
+
+    def failing_upsert(**kwargs):
+        partial = {
+            **kwargs,
+            "ids": kwargs["ids"][:1],
+            "embeddings": kwargs["embeddings"][:1],
+            "documents": kwargs["documents"][:1],
+            "metadatas": kwargs["metadatas"][:1],
+        }
+        real_upsert(**partial)
+        raise RuntimeError("disco lleno")
+
+    make_pdf(pdf, ["La garantia cubre 36 meses"])
+    db._collection.upsert = failing_upsert
+    try:
+        with pytest.raises(IndexingError):
+            await store.add_file(str(pdf), "a.pdf", "t1")
+    finally:
+        db._collection.upsert = real_upsert
+
+    assert await store.list_sources("t1") == ["a.pdf"]
+    found = await store.search("garantia", k=6, thread_id="t1")
+    assert found and all("24 meses" in chunk.page_content for chunk in found)
+
+
+async def test_legacy_chunks_are_migrated_to_active_version(store: DocumentStore, tmp_path: Path):
+    """Los chunks indexados antes de existir doc_version siguen siendo visibles y reemplazables."""
+    from langchain_core.documents import Document
+
+    from persistence.rag.store import LEGACY_VERSION
+
+    pdf = make_pdf(tmp_path / "a.pdf", ["Contrato original de 45 dias"])
+    stale = Document(page_content="Contrato original de 45 dias", metadata={"source": "a.pdf"})
+    store._db().add_documents([stale])
+
+    reopened = DocumentStore(store._embeddings, str(tmp_path / "chroma"))
+    assert await reopened.list_sources() == ["a.pdf"]
+    found = await reopened.search("contrato", k=6)
+    assert found and found[0].metadata["doc_version"] == LEGACY_VERSION
+
+    await reopened.add_file(str(pdf), "a.pdf")
+    updated = await reopened.search("contrato", k=6)
+    assert updated and updated[0].metadata["doc_version"] != LEGACY_VERSION
+
+
+async def test_candidates_returns_scored_documents_and_respects_sources(
+    store: DocumentStore, tmp_path: Path
+):
+    pdf_a = make_pdf(tmp_path / "a.pdf", ["Gatos en el tejado"])
+    pdf_b = make_pdf(tmp_path / "b.pdf", ["Perros en el patio"])
+    await store.add_file(str(pdf_a), "a.pdf", "t1")
+    await store.add_file(str(pdf_b), "b.pdf", "t1")
+    candidates = await store.candidates("gatos", k=20, thread_id="t1", sources=["a.pdf"])
+    assert len(candidates) == 1
+    doc, distance = candidates[0]
+    assert doc.metadata["source"] == "a.pdf"
+    assert isinstance(distance, float)
+    assert await store.candidates("gatos", k=20, thread_id="t2") == []

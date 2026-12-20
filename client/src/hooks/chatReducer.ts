@@ -11,6 +11,8 @@ export interface ChatMessage {
   unsourced?: boolean
   /** La respuesta quedó cortada por un error o por el usuario. */
   incomplete?: boolean
+  /** Archivos en los que se buscó para esta pregunta; ausente si se usaron todos. */
+  sources?: string[]
 }
 
 export interface ChatState {
@@ -31,7 +33,7 @@ export interface ChatState {
 }
 
 export type ChatAction =
-  | { type: 'submit'; query: string }
+  | { type: 'submit'; query: string; sources?: string[] }
   | { type: 'event'; event: SseEvent }
   | { type: 'fail'; message: string }
   | { type: 'abort' }
@@ -129,7 +131,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...state,
         ...streamReset(),
         status: 'streaming',
-        messages: [...state.messages, { id: state.nextId, role: 'human', content: action.query }],
+        messages: [
+          ...state.messages,
+          { id: state.nextId, role: 'human', content: action.query, sources: action.sources },
+        ],
         error: null,
         announcement: '',
         nextId: state.nextId + 1,
