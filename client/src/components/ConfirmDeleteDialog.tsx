@@ -40,17 +40,27 @@ export function ConfirmDeleteDialog({ source, onConfirm, onCancel }: Props) {
       <h1 id="confirm-delete-title" className="text-lg font-semibold">
         ¿Quitar este archivo?
       </h1>
-      <p className="mt-2 break-all text-sm text-muted-foreground">
-        Se va a quitar <strong>{source}</strong> de esta conversación. No se puede deshacer.
+      <p className="mt-2 text-sm text-muted-foreground">
+        Se va a quitar <strong className="break-all">{source}</strong> de esta conversación. No se
+        puede deshacer.
       </p>
-      <form method="dialog" className="mt-6 flex justify-end gap-2">
-        <Button type="submit" value="delete" variant="destructive">
+      <div className="mt-6 flex justify-end gap-2">
+        <Button
+          type="button"
+          variant="destructive"
+          onClick={() => ref.current?.close('delete')}
+        >
           Quitar
         </Button>
-        <Button type="submit" value="cancel" variant="outline" data-autofocus>
+        <Button
+          type="button"
+          variant="outline"
+          data-autofocus
+          onClick={() => ref.current?.close('cancel')}
+        >
           Cancelar
         </Button>
-      </form>
+      </div>
     </dialog>
   )
 }
